@@ -1,35 +1,35 @@
-use std::num::NonZeroU32;
 use std::sync::Arc;
 
 use glam::UVec2;
+use hashbrown::HashMap;
 use openfo4_render::api::{
-    BindingResource, CommandQueue, DescriptorSetDescriptor, DescriptorSetEntry,
-    DescriptorSetLayout, DescriptorSetLayoutDescriptor, FragmentStage, Pipeline,
-    PipelineDescriptor, PipelineStage, RenderPassColorAttachment, RenderPassDescriptor, Sampler,
-    Texture, TextureRegion, TextureViewDescriptor, VertexStage,
+    CommandQueue, FragmentStage, PipelineStage, RenderPassColorAttachment, RenderPassDescriptor,
+    Sampler, Texture, TextureRegion, TextureViewDescriptor, VertexStage,
 };
 use openfo4_render::backend::{
-    AddressMode, ClearValue, ColorTargetState, DescriptorBinding, DescriptorType, FilterMode,
-    FrontFace, ImageDataLayout, LoadOp, PrimitiveTopology, SamplerDescriptor, ShaderStages,
-    StoreOp, TextureDescriptor, TextureFormat, TextureUsage,
+    AddressMode, ClearValue, ColorTargetState, DescriptorType, FilterMode, FrontFace,
+    ImageDataLayout, LoadOp, PrimitiveTopology, SamplerDescriptor, ShaderStages, StoreOp,
+    TextureDescriptor, TextureFormat, TextureUsage,
 };
 use openfo4_render::graph::{Node, RenderContext, SlotLabel};
-use openfo4_render::pipeline_cache::{PipelineBuilder, PipelineCache};
-use openfo4_render::shader::{Shader, ShaderConfig, ShaderLanguage, ShaderSource};
 use openfo4_render::texture::MipImage;
+use openfo4_shaderlib::pipeline::{Pipeline, PipelineBinding, PipelineConfig, ShaderConfig};
+use openfo4_shaderlib::{ShaderSource, include_shader};
 use openfo4_tracing::trace_span;
 use parking_lot::Mutex;
 
-const SHADER: &'static str = concat!(env!("CARGO_MANIFEST_DIR"), "/shaders/post_process.wgsl");
+static VS_SHADER: ShaderSource =
+    include_shader!("/openfo4_core_pipeline/shaders/post_process_vs.wgsl");
+static FS_SHADER: ShaderSource =
+    include_shader!("/openfo4_core_pipeline/shaders/post_process.wgsl");
 
 pub struct PostProcessPass {
     sampler: Sampler,
-    bind_group_layout: DescriptorSetLayout,
-    pipelines: PipelineCache<PostProcessPipelineBuilder>,
     src: SlotLabel,
     dst: SlotLabel,
     new_lut: Arc<Mutex<Option<MipImage>>>,
     lut: Mutex<Texture>,
+    pipelines: Mutex<HashMap<TextureFormat, Pipeline<ColorTargetState>>>,
 }
 
 impl PostProcessPass {
@@ -39,30 +39,6 @@ impl PostProcessPass {
         dst: SlotLabel,
         new_lut: Arc<Mutex<Option<MipImage>>>,
     ) -> Self {
-        let bind_group_layout =
-            queue.create_descriptor_set_layout(&DescriptorSetLayoutDescriptor {
-                bindings: &[
-                    DescriptorBinding {
-                        binding: 0,
-                        visibility: ShaderStages::FRAGMENT,
-                        kind: DescriptorType::Texture,
-                        count: NonZeroU32::MIN,
-                    },
-                    DescriptorBinding {
-                        binding: 1,
-                        visibility: ShaderStages::FRAGMENT,
-                        kind: DescriptorType::Sampler,
-                        count: NonZeroU32::MIN,
-                    },
-                    DescriptorBinding {
-                        binding: 2,
-                        visibility: ShaderStages::FRAGMENT,
-                        kind: DescriptorType::Texture,
-                        count: NonZeroU32::MIN,
-                    },
-                ],
-            });
-
         let sampler = queue.create_sampler(&SamplerDescriptor {
             address_mode_u: AddressMode::ClampToEdge,
             address_mode_v: AddressMode::ClampToEdge,
@@ -72,16 +48,6 @@ impl PostProcessPass {
             mipmap_filter: FilterMode::Linear,
             compare: None,
         });
-
-        let pipelines = PipelineCache::new(
-            PostProcessPipelineBuilder {
-                descriptor_set_layout: bind_group_layout.clone(),
-            },
-            vec![ShaderConfig {
-                source: ShaderSource::File(SHADER.into()),
-                language: ShaderLanguage::Wgsl,
-            }],
-        );
 
         let lut = queue.create_texture(&TextureDescriptor {
             size: UVec2::ONE,
@@ -101,13 +67,12 @@ impl PostProcessPass {
         );
 
         Self {
-            bind_group_layout,
             sampler,
-            pipelines,
             src,
             dst,
             new_lut,
             lut: Mutex::new(lut),
+            pipelines: Mutex::default(),
         }
     }
 }
@@ -139,31 +104,20 @@ impl Node for PostProcessPass {
         let input = ctx.read::<Texture>(self.src).unwrap().clone();
         let output = ctx.read::<Texture>(self.dst).unwrap().clone();
 
-        let pipeline = self.pipelines.get(&mut ctx.queue, output.format());
+        let mut pipelines = self.pipelines.lock();
+        let pipeline = pipelines
+            .entry(output.format())
+            .or_insert_with(|| make_pipeline(output.format()));
 
-        let bind_group = ctx.queue.create_descriptor_set(&DescriptorSetDescriptor {
-            layout: &self.bind_group_layout,
-            entries: &[
-                DescriptorSetEntry {
-                    binding: 0,
-                    resource: BindingResource::Texture(
-                        &input.create_view(&TextureViewDescriptor::default()),
-                    ),
-                },
-                DescriptorSetEntry {
-                    binding: 1,
-                    resource: BindingResource::Sampler(&self.sampler),
-                },
-                DescriptorSetEntry {
-                    binding: 2,
-                    resource: BindingResource::Texture(
-                        &lut.create_view(&TextureViewDescriptor::default()),
-                    ),
-                },
-            ],
-        });
+        let mut pass = pipeline.prepare(ctx.queue);
 
-        let mut render_pass = ctx.queue.run_render_pass(&RenderPassDescriptor {
+        let input = input.create_view(&TextureViewDescriptor::default());
+        pass.set("t_texture", ShaderStages::FRAGMENT, &input);
+        pass.set("t_sampler", ShaderStages::FRAGMENT, &self.sampler);
+        let lut = lut.create_view(&TextureViewDescriptor::default());
+        pass.set("t_lut", ShaderStages::FRAGMENT, &lut);
+
+        let mut pass = pass.run_render_pass(&RenderPassDescriptor {
             name: "Post Process",
             color_attachments: &[RenderPassColorAttachment {
                 target: &output.create_view(&TextureViewDescriptor::default()),
@@ -173,49 +127,62 @@ impl Node for PostProcessPass {
             depth_stencil_attachment: None,
         });
 
-        render_pass.set_pipeline(&pipeline);
-        render_pass.set_descriptor_set(0, &bind_group);
-        render_pass.draw(0..3, 0..1);
+        pass.draw(0..3, 0..1);
     }
 }
 
-#[derive(Debug)]
-struct PostProcessPipelineBuilder {
-    descriptor_set_layout: DescriptorSetLayout,
-}
+fn make_pipeline(format: TextureFormat) -> Pipeline<ColorTargetState> {
+    let target = ColorTargetState {
+        format,
+        blend: None,
+    };
 
-impl PipelineBuilder for PostProcessPipelineBuilder {
-    fn build(
-        &self,
-        queue: &CommandQueue<'_>,
-        shaders: &[Shader],
-        format: TextureFormat,
-    ) -> Pipeline {
-        let _span = trace_span!("PostProcessPipelineBuilder::build").entered();
-
-        queue.create_pipeline(&PipelineDescriptor {
-            descriptors: &[&self.descriptor_set_layout],
-            stages: &[
-                PipelineStage::Vertex(VertexStage {
-                    shader: &shaders[0],
-                    entry: "vs_main",
-                    topology: PrimitiveTopology::TriangleList,
-                    spec_consts: Default::default(),
-                }),
-                PipelineStage::Fragment(FragmentStage {
-                    shader: &shaders[0],
-                    entry: "fs_main",
-                    targets: &[ColorTargetState {
-                        format,
-                        blend: None,
-                    }],
-                    front_face: FrontFace::Ccw,
-                    cull_mode: None,
-                    depth_stencil_state: None,
-                    spec_consts: Default::default(),
-                }),
+    Pipeline::new_with_ctx(
+        PipelineConfig {
+            shaders: vec![
+                ShaderConfig { source: &VS_SHADER },
+                ShaderConfig { source: &FS_SHADER },
             ],
-            push_constant_ranges: &[],
-        })
-    }
+            bindings: vec![
+                // FIXME: We're currently also setting the vertex `VERTEX` because
+                // shader stage access reflection does not currently work well with
+                // multiple entry points in a single shader.
+                PipelineBinding {
+                    name: "t_texture",
+                    stages: ShaderStages::FRAGMENT,
+                    kind: DescriptorType::Texture,
+                },
+                PipelineBinding {
+                    name: "t_sampler",
+                    stages: ShaderStages::FRAGMENT,
+                    kind: DescriptorType::Sampler,
+                },
+                PipelineBinding {
+                    name: "t_lut",
+                    stages: ShaderStages::FRAGMENT,
+                    kind: DescriptorType::Texture,
+                },
+            ],
+            builder: Box::new(|_queue, shaders, target| {
+                vec![
+                    PipelineStage::Vertex(VertexStage {
+                        shader: &shaders[0],
+                        entry: "vs_main",
+                        topology: PrimitiveTopology::TriangleList,
+                        spec_consts: Default::default(),
+                    }),
+                    PipelineStage::Fragment(FragmentStage {
+                        shader: &shaders[1],
+                        entry: "fs_main",
+                        targets: core::slice::from_ref(target),
+                        front_face: FrontFace::Ccw,
+                        cull_mode: None,
+                        depth_stencil_state: None,
+                        spec_consts: Default::default(),
+                    }),
+                ]
+            }),
+        },
+        target,
+    )
 }
