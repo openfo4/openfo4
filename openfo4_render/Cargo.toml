@@ -41,11 +41,7 @@ hashbrown = { workspace = true, features = ["allocator-api2"] }
 allocator-api2 = "0.2.21"
 sharded-slab = "0.1.7"
 
-naga = { version = "27.0.3", features = ["wgsl-in", "spv-out"] }
 spirv = "0.3.0"
-slangc = { version = "0.1.0", path = "./slangc" }
-
-notify = "8.0.0"
 
 [dev-dependencies]
 spirv-tools = "0.11.0"
