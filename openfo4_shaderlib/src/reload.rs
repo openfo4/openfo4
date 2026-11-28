@@ -6,7 +6,7 @@ use hashbrown::HashMap;
 use naga::back::spv::{Options, WriterFlags};
 use naga::valid::{Capabilities, ValidationFlags, Validator};
 use notify::{RecursiveMode, Watcher};
-use openfo4_render::shader::{Error, Shader};
+use openfo4_render::shader::Shader;
 
 pub type BoxError = Box<dyn std::error::Error>;
 
@@ -33,13 +33,13 @@ impl ReloadableShaderSource {
         self.rev.load(Ordering::SeqCst)
     }
 
-    pub fn reload_sources(&self) -> Result<(), Error> {
+    pub fn reload_sources(&self) -> Result<(), BoxError> {
         let mut sources = self.sources.lock().unwrap();
         for path in sources.drain(..) {
             FileWatcher::unregister(path, self.rev.clone());
         }
 
-        let new_sources = slangc::load_imported_files(&self.path).map_err(Error::Slang)?;
+        let new_sources = slangc::load_imported_files(&self.path)?;
         for source in &new_sources {
             FileWatcher::register(source.clone(), self.rev.clone());
         }
