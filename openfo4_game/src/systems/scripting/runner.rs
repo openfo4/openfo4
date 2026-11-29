@@ -43,7 +43,6 @@ impl RunnerHandle {
         let listen = waker.listen();
 
         self.queue.push((event, waker));
-        self.tick();
 
         Invocation {
             is_done: false,
@@ -61,6 +60,10 @@ impl RunnerHandle {
     /// This function returns when at least one task has been driven.
     pub async fn progress(&mut self) {
         self.progress.recv().await.ok();
+    }
+
+    pub fn consume_progress(&mut self) {
+        while self.progress.try_recv().is_ok() {}
     }
 }
 
@@ -147,8 +150,6 @@ impl Runner {
                         self.invocations.remove(invocation.0);
                     }
                 }
-
-                self.progress.try_send(()).ok();
             }
 
             if let Some(state) = self.state.borrowed.try_borrow() {
@@ -171,7 +172,6 @@ impl Runner {
             }
 
             self.progress.try_send(()).ok();
-            // self.done.try_send(()).ok();
         }
     }
 

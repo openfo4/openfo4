@@ -199,6 +199,10 @@ impl Executor {
 
         let taken = self.handle.cell.take();
         debug_assert!(taken.is_some());
+
+        self.handle.cell.take();
+
+        self.handle.consume_progress();
     }
 
     /// Gathers all scripting events into the `Executor`.
