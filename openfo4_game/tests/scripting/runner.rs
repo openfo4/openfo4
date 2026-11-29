@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, LazyLock};
 use std::task::Poll;
+use std::time::Instant;
 
 use futures::FutureExt;
 use futures_lite::future::block_on;
@@ -124,12 +125,17 @@ impl TestRunner {
             args: args.into(),
         });
 
+        let start = Instant::now();
+
         let waker = std::task::Waker::noop();
         let mut cx = std::task::Context::from_waker(waker);
         loop {
             match invocation.poll_unpin(&mut cx) {
                 Poll::Pending => {
                     block_on(self.game.update());
+                    if start.elapsed().as_secs() > 30 {
+                        panic!("{func} did not complete in 30s");
+                    }
                 }
                 Poll::Ready(res) => return res,
             }

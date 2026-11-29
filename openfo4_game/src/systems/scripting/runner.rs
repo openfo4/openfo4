@@ -34,7 +34,8 @@ pub struct RunnerHandle {
 
 impl RunnerHandle {
     pub fn tick(&self) {
-        self.tick.notify(1);
+        let notified = self.tick.notify(1);
+        debug_assert_eq!(notified, 1);
     }
 
     /// Schedule a new script invocation for execution.
@@ -129,10 +130,12 @@ impl Runner {
 
     #[instrument(name = "Runner::run", skip_all)]
     pub async fn run(&mut self) {
+        let mut listen = self.tick.listen();
+
         loop {
             // FIXME: Ideally we would run fully asynchronously from the "main"
             // threada and not need to sync with it to make progress.
-            self.tick.listen().await;
+            listen.await;
 
             self.pump_events();
             self.launch_tasks();
@@ -170,6 +173,12 @@ impl Runner {
                     event.notify(event.total_listeners());
                 }
             }
+
+            // Create a new listener before we send a progress event.
+            // The caller may immediately send another tick event after
+            // we send a progress event, which will get lost if there
+            // are not active listeners.
+            listen = self.tick.listen();
 
             self.progress.try_send(()).ok();
         }
