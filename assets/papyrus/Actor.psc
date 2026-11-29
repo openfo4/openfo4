@@ -387,3 +387,4 @@ bool Function CanMoveVertical() native
 
 bool Function CanStrafe() native
 
+bool Function IsProtected() native
