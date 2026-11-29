@@ -6,11 +6,13 @@ use event_listener::Event;
 use hashbrown::{HashMap, HashSet};
 use indexmap::IndexSet;
 use openfo4_common::string::Lowercase;
+use openfo4_core::ecs::Entity;
 use openfo4_core::record::RecordId;
 use openfo4_esp::records::TypedValue;
 use openfo4_esp::{RecordData, RecordKind};
 use parking_lot::Mutex;
 
+use crate::components::ActorProtection;
 use crate::state::esp::{self, EspLoader};
 use crate::state::level::loader::EntityRef;
 use crate::systems::quests::StageId;
@@ -28,6 +30,7 @@ pub struct GlobalProperties {
     pub settings: GameSettings,
     pub voice_types: HashMap<RecordId, Lowercase<String>>,
     pub quests: QuestSystemState,
+    pub actor_base: Mutex<HashMap<RecordId, ActorBaseInfo>>,
 }
 
 /// Set of game rules.
@@ -361,4 +364,13 @@ impl AliasData {
             Self::Location(v) => *v = None,
         }
     }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct ActorBaseInfo {
+    pub protection_override: Option<ActorProtection>,
+    /// List of actors that are currently alive.
+    ///
+    /// Only valid while holding a [`World`].
+    pub actors: HashSet<Entity>,
 }

@@ -19,8 +19,9 @@ use openfo4_physics::components::{Collider, RigidBody};
 
 use crate::assets::nif::{Instantiate, LoadNifFlags, NIF_TO_METERS, NifKey, NifScene};
 use crate::components::{
-    ActorMarker, BaseObject, Disabled, NiTransform, ObjectBounds, ObjectLockData, ObjectLockLevel,
-    ObjectProperties, PlacedItem, PlacedReference, Root, RootParent, Sex, TriggerBox, WorldSpace,
+    ActorMarker, ActorProperties, BaseObject, Disabled, NiTransform, ObjectBounds, ObjectLockData,
+    ObjectLockLevel, ObjectProperties, PlacedItem, PlacedReference, Root, RootParent, Sex,
+    TriggerBox, WorldSpace,
 };
 use crate::render::RenderObject;
 use crate::state::actor::ActorData;
@@ -39,6 +40,7 @@ use crate::state::terrain::{TerrainManager, TerrainRegion};
 use crate::systems::ai::AiComponent;
 use crate::systems::door::{Door, DoorState, PortalDoor};
 use crate::systems::equipment::{Equipment, equip_item};
+use crate::systems::global::GlobalProperties;
 use crate::systems::inventory::{Inventory, ItemStack};
 use crate::systems::lights::{LightFlicker, LightFlickerMode};
 use crate::systems::linked_refs::LinkedRefs;
@@ -90,6 +92,7 @@ impl SpawnEntity {
         entity: Entity,
         loader: &EntityLoader,
         id: TransientEntityId,
+        globals: &GlobalProperties,
     ) -> Entity {
         // Destructure pattern so we get warned if we forget
         // to add new items here.
@@ -251,6 +254,18 @@ impl SpawnEntity {
             world
                 .insert_one(entity, BaseObject { record: base })
                 .unwrap();
+
+            if is_actor {
+                let mut actor_base = globals.actor_base.lock();
+                let info = actor_base.entry(base).or_default();
+                info.actors.insert(entity);
+
+                if let Ok(mut props) = world.get::<&mut ActorProperties>(entity) {
+                    if let Some(prot) = info.protection_override {
+                        props.protection = prot;
+                    }
+                }
+            }
         }
         if let Some(form) = form {
             world.insert_one(entity, PlacedReference(form)).unwrap();

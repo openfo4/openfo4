@@ -1,4 +1,4 @@
-use openfo4_esp::records::{Array, Class, Keyword, Npc, NpcBaseFlags, Race};
+use openfo4_esp::records::{Array, Class, Keyword, Npc, NpcBaseFlags, PlacedNpc, Race};
 use openfo4_game::systems::scripting::invocations::Value;
 
 use crate::runner::{DefaultExt, TestRunner};
@@ -163,4 +163,58 @@ fn actor_base_is_unique() {
 
     runner.call_assert(actor_f, "IsUnique", [], false);
     runner.call_assert(actor_t, "IsUnique", [], true);
+}
+
+#[test]
+fn actor_base_set_essential() {
+    let mut builder = TestRunner::builder();
+
+    let actor = builder.add_record(Npc::default());
+    let refr = builder.add_reference_record(PlacedNpc::default_with(|npc| {
+        npc.base_npc = actor.form;
+    }));
+
+    let mut runner = builder.build();
+    let actor = runner.load(actor);
+    let refr = runner.load(refr);
+
+    runner.call_assert(&actor, "IsEssential", [], false);
+    runner.call_assert(&refr, "IsEssential", [], false);
+
+    runner.call(&actor, "SetEssential", [Value::Bool(true)]);
+
+    runner.call_assert(&actor, "IsEssential", [], true);
+    runner.call_assert(&refr, "IsEssential", [], true);
+
+    runner.call(&actor, "SetEssential", [Value::Bool(false)]);
+
+    runner.call_assert(&actor, "IsEssential", [], false);
+    runner.call_assert(&refr, "IsEssential", [], false);
+}
+
+#[test]
+fn actor_base_set_protected() {
+    let mut builder = TestRunner::builder();
+
+    let actor = builder.add_record(Npc::default());
+    let refr = builder.add_reference_record(PlacedNpc::default_with(|npc| {
+        npc.base_npc = actor.form;
+    }));
+
+    let mut runner = builder.build();
+    let actor = runner.load(actor);
+    let refr = runner.load(refr);
+
+    runner.call_assert(&actor, "IsProtected", [], false);
+    runner.call_assert(&refr, "IsProtected", [], false);
+
+    runner.call(&actor, "SetProtected", [Value::Bool(true)]);
+
+    runner.call_assert(&actor, "IsProtected", [], true);
+    runner.call_assert(&refr, "IsProtected", [], true);
+
+    runner.call(&actor, "SetProtected", [Value::Bool(false)]);
+
+    runner.call_assert(&actor, "IsProtected", [], false);
+    runner.call_assert(&refr, "IsProtected", [], false);
 }

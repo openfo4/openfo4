@@ -27,7 +27,7 @@ use openfo4_tracing::trace_span;
 use parking_lot::{Mutex, RwLock};
 
 use crate::cell::CellId;
-use crate::components::{NiTransform, WorldSpace};
+use crate::components::{BaseObject, NiTransform, WorldSpace};
 use crate::config;
 use crate::loader::FileLoader;
 use crate::shared::SharedState;
@@ -38,6 +38,7 @@ use crate::state::level::partial::{PartialEntityFlagCounts, PartialEntityFlags};
 use crate::state::level::record::SpawnEntity;
 use crate::state::level::streaming::StreamingManager;
 use crate::state::terrain::TerrainManager;
+use crate::systems::global::GlobalProperties;
 use crate::systems::scripting::ScriptEntities;
 use crate::systems::scripting::loader::ScriptLoader;
 
@@ -104,12 +105,13 @@ impl Level {
         world: &mut World,
         event_bus: &mut EventBus,
         script_entities: &ScriptEntities,
+        globals: &GlobalProperties,
     ) {
         let _span = trace_span!("Level::update").entered();
 
         self.streaming.update(world);
 
-        self.sync_entities(world, event_bus, script_entities);
+        self.sync_entities(world, event_bus, script_entities, globals);
 
         self.terrain_manager.update(world);
         self.streaming.update_frozen_entities(world);
@@ -120,6 +122,7 @@ impl Level {
         world: &mut World,
         events: &mut EventBus,
         script_entities: &ScriptEntities,
+        globals: &GlobalProperties,
     ) {
         let _span = trace_span!("Level::sync_entities").entered();
 
@@ -152,6 +155,7 @@ impl Level {
                         root,
                         &self.loader,
                         id,
+                        globals,
                     );
 
                     event.notify(event.total_listeners());
@@ -161,6 +165,13 @@ impl Level {
                     debug_assert_eq!(state.ref_count, 0);
 
                     if let Some(entity) = state.entity {
+                        if let Ok(base) = world.get::<&BaseObject>(entity) {
+                            let mut actor_base = globals.actor_base.lock();
+                            if let Some(info) = actor_base.get_mut(&base.record) {
+                                info.actors.remove(&entity);
+                            }
+                        }
+
                         world.despawn_recursive(entity);
                     }
                 }
