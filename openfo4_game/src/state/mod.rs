@@ -129,6 +129,7 @@ impl GameState {
             settings: GameSettings::load(&loader).await.unwrap(),
             voice_types: globals::load_voice_types(&loader).await,
             quests: Default::default(),
+            actor_base: Default::default(),
         });
 
         let executor = ExecutorBuilder::new(
@@ -223,6 +224,7 @@ impl GameState {
             &mut self.world,
             &mut self.event_bus,
             self.executor.entities(),
+            &self.globals,
         );
         self.ai.run_events(&mut self.world, &mut self.event_bus);
 

@@ -1,7 +1,9 @@
+use openfo4_core::record::RecordId;
 use openfo4_script::engine::Engine;
 use openfo4_script::runtime::{Caller, Error};
 
-use crate::components::Sex;
+use crate::components::{ActorProperties, ActorProtection, Sex};
+use crate::systems::global::ActorBaseInfo;
 use crate::systems::scripting::EngineExt;
 use crate::systems::scripting::classes::Object;
 use crate::systems::scripting::state::State;
@@ -129,6 +131,15 @@ fn get_unique_actor(_caller: Caller<'_, State>, _self_ptr: Object) -> Result<Obj
 /// bool Function IsEssential() native
 /// ```
 fn is_essential(caller: Caller<'_, State>, self_ptr: Object) -> bool {
+    let id = caller.data().record(self_ptr);
+
+    let actor_base = caller.data().globals.actor_base.lock();
+    if let Some(info) = actor_base.get(&id)
+        && let Some(prot) = info.protection_override
+    {
+        return prot == ActorProtection::Essential;
+    }
+
     let data = caller.data().objects.get_by_addr(self_ptr).unwrap();
     let data = data.data().actor_base().unwrap();
     data.is_essential
@@ -151,6 +162,15 @@ fn is_invulnerable(caller: Caller<'_, State>, self_ptr: Object) -> bool {
 /// bool Function IsProtected() native
 /// ```
 fn is_protected(caller: Caller<'_, State>, self_ptr: Object) -> bool {
+    let id = caller.data().record(self_ptr);
+
+    let actor_base = caller.data().globals.actor_base.lock();
+    if let Some(info) = actor_base.get(&id)
+        && let Some(prot) = info.protection_override
+    {
+        return prot == ActorProtection::Protected;
+    }
+
     let data = caller.data().objects.get_by_addr(self_ptr).unwrap();
     let data = data.data().actor_base().unwrap();
     data.is_protected
@@ -172,12 +192,16 @@ fn is_unique(caller: Caller<'_, State>, self_ptr: Object) -> bool {
 /// ```text
 /// Function SetEssential(bool abEssential) native
 /// ```
-fn set_essential(
-    _caller: Caller<'_, State>,
-    _self_ptr: Object,
-    _ab_essential: bool,
-) -> Result<(), Error> {
-    todo!()
+async fn set_essential(caller: Caller<'_, State>, self_ptr: Object, essential: bool) {
+    let id = caller.data().record(self_ptr);
+    update_actor_base(caller, id, |info| {
+        if essential {
+            info.protection_override = Some(ActorProtection::Essential);
+        } else {
+            info.protection_override = Some(ActorProtection::None);
+        }
+    })
+    .await;
 }
 
 /// `SetInvulnerable`
@@ -198,12 +222,16 @@ fn set_invulnerable(
 /// ```text
 /// Function SetProtected(bool abProtected) native
 /// ```
-fn set_protected(
-    _caller: Caller<'_, State>,
-    _self_ptr: Object,
-    _ab_protected: bool,
-) -> Result<(), Error> {
-    todo!()
+async fn set_protected(caller: Caller<'_, State>, self_ptr: Object, protected: bool) {
+    let id = caller.data().record(self_ptr);
+    update_actor_base(caller, id, |info| {
+        if protected {
+            info.protection_override = Some(ActorProtection::Protected);
+        } else {
+            info.protection_override = Some(ActorProtection::None);
+        }
+    })
+    .await;
 }
 
 /// `SetOutfit`
@@ -218,4 +246,23 @@ fn set_outfit(
     _ab_sleep_outfit: bool,
 ) -> Result<(), Error> {
     todo!()
+}
+
+async fn update_actor_base<F>(caller: Caller<'_, State>, id: RecordId, f: F)
+where
+    F: FnOnce(&mut ActorBaseInfo),
+{
+    let world = caller.data().world().await;
+
+    let mut actor_base = caller.data().globals.actor_base.lock();
+    let info = actor_base.entry(id).or_default();
+    f(info);
+
+    for entity in &info.actors {
+        let mut props = world.get::<&mut ActorProperties>(*entity).unwrap();
+
+        if let Some(prot) = info.protection_override {
+            props.protection = prot;
+        }
+    }
 }
