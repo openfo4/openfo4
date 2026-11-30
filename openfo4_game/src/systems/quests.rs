@@ -90,6 +90,44 @@ impl QuestManager {
 
         while let Some(event) = globals.quests.events.pop() {
             match event {
+                QuestEvent::Load { quest, waker } => {
+                    let quest_id = quest;
+
+                    if self.quests.contains_key(&quest_id) {
+                        waker.notify(waker.total_listeners());
+                        continue;
+                    }
+
+                    self.wakers
+                        .on_quest_load
+                        .entry(quest_id)
+                        .or_default()
+                        .push(waker);
+
+                    if self.quests_loading.contains_key(&quest_id) {
+                        continue;
+                    }
+
+                    let loader = self.quest_loader.clone();
+                    let events = self.events.clone();
+                    let task = self.pool.spawn(async move {
+                        let quest = match loader.load(quest).await {
+                            Ok(mut quest) => {
+                                quest.actions.push_back(QuestAction::Start);
+                                Some(quest)
+                            }
+                            Err(err) => {
+                                tracing::error!("failed to load quest {quest}: {err}");
+                                None
+                            }
+                        };
+
+                        events.push(Event::Discover(quest_id, quest));
+                    });
+
+                    debug_assert!(!self.quests_loading.contains_key(&quest_id));
+                    self.quests_loading.insert(quest_id, task);
+                }
                 QuestEvent::Start { quest, waker } => {
                     let quest_id = quest;
 
@@ -240,6 +278,10 @@ impl QuestManager {
                     self.quests_loading.remove(&id);
                     let actions = self.deferred_actions.remove(&id).unwrap_or_default();
 
+                    for waker in self.wakers.on_quest_load.remove(&id).unwrap_or_default() {
+                        waker.notify(waker.total_listeners());
+                    }
+
                     if let Some(mut quest) = quest {
                         for scene in quest.scenes.keys() {
                             self.scenes_to_quest.insert(*scene, id);
@@ -312,6 +354,11 @@ impl QuestManager {
                 state: global::QuestState::Stopped,
                 is_active: false,
                 stages_done: HashSet::new(),
+                objectives: quest
+                    .objectives
+                    .iter()
+                    .map(|k| (*k, global::QuestObjective::default()))
+                    .collect(),
             });
 
             loop {
@@ -699,6 +746,7 @@ pub struct Quest {
     pub state: QuestState,
     pub stages: IndexMap<StageId, QuestStage>,
     pub active_stage: StageId,
+    objectives: HashSet<u32>,
     script: Option<ScriptObject>,
     aliases: HashMap<u32, AliasState>,
     actions: VecDeque<QuestAction>,
@@ -879,6 +927,7 @@ struct DialogueTopics {
 
 #[derive(Debug, Default)]
 struct Wakers {
+    on_quest_load: HashMap<RecordId, Vec<event_listener::Event>>,
     on_quest_start: HashMap<RecordId, Vec<event_listener::Event<bool>>>,
     on_quest_stop: HashMap<RecordId, Vec<event_listener::Event>>,
     on_quest_set_stage: HashMap<(RecordId, StageId), Vec<event_listener::Event<bool>>>,
