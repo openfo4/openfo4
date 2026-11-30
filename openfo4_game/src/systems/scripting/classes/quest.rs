@@ -2,7 +2,7 @@ use event_listener::Event;
 use openfo4_script::engine::Engine;
 use openfo4_script::runtime::{Caller, Error};
 
-use crate::systems::global::{QuestEvent, QuestState};
+use crate::systems::global::{Quest, QuestEvent, QuestState};
 use crate::systems::quests::StageId;
 use crate::systems::scripting::EngineExt;
 use crate::systems::scripting::state::State;
@@ -44,8 +44,13 @@ pub fn register(engine: &mut Engine) {
 /// ```text
 /// Function CompleteAllObjectives() native
 /// ```
-fn complete_all_objectives(_caller: Caller<'_, State>, _quest: Object) -> Result<(), Error> {
-    todo!()
+async fn complete_all_objectives(caller: Caller<'_, State>, quest: Object) -> Result<(), Error> {
+    with_quest_mut(caller, quest, |quest| {
+        for obj in quest.objectives.values_mut() {
+            obj.completed = true;
+        }
+    })
+    .await
 }
 
 /// `CompleteQuest`
@@ -62,8 +67,13 @@ fn complete_quest(_caller: Caller<'_, State>, _quest: Object) -> Result<(), Erro
 /// ```text
 /// Function FailAllObjectives() native
 /// ```
-fn fail_all_objectives(_caller: Caller<'_, State>, _quest: Object) -> Result<(), Error> {
-    todo!()
+async fn fail_all_objectives(caller: Caller<'_, State>, quest: Object) -> Result<(), Error> {
+    with_quest_mut(caller, quest, |quest| {
+        for obj in quest.objectives.values_mut() {
+            obj.failed = true;
+        }
+    })
+    .await
 }
 
 /// `GetAlias`
@@ -96,12 +106,15 @@ fn get_current_stage_id(caller: Caller<'_, State>, quest: Object) -> i32 {
 /// ```text
 /// bool Function HasObjective(int aiObjective) native
 /// ```
-fn has_objective(
-    _caller: Caller<'_, State>,
-    _quest: Object,
-    _objective: Int,
+async fn has_objective(
+    caller: Caller<'_, State>,
+    quest: Object,
+    objective: i32,
 ) -> Result<bool, Error> {
-    todo!()
+    with_quest(caller, quest, |quest| {
+        quest.objectives.contains_key(&objective.cast_unsigned())
+    })
+    .await
 }
 
 /// `IsActive`
@@ -134,12 +147,18 @@ fn is_completed(_caller: Caller<'_, State>, _quest: Object) -> Result<bool, Erro
 /// ```text
 /// bool Function IsObjectiveCompleted(int aiObjective) native
 /// ```
-fn is_objective_completed(
-    _caller: Caller<'_, State>,
-    _quest: Object,
-    _objective: Int,
+async fn is_objective_completed(
+    caller: Caller<'_, State>,
+    quest: Object,
+    objective: Int,
 ) -> Result<bool, Error> {
-    todo!()
+    with_quest(caller, quest, |quest| {
+        quest
+            .objectives
+            .get(&objective.cast_unsigned())
+            .is_some_and(|obj| obj.completed)
+    })
+    .await
 }
 
 /// `IsObjectiveDisplayed`
@@ -147,12 +166,18 @@ fn is_objective_completed(
 /// ```text
 /// bool Function IsObjectiveDisplayed(int aiObjective) native
 /// ```
-fn is_objective_displayed(
-    _caller: Caller<'_, State>,
-    _quest: Object,
-    _objective: Int,
+async fn is_objective_displayed(
+    caller: Caller<'_, State>,
+    quest: Object,
+    objective: i32,
 ) -> Result<bool, Error> {
-    todo!()
+    with_quest(caller, quest, |quest| {
+        quest
+            .objectives
+            .get(&objective.cast_unsigned())
+            .is_some_and(|obj| obj.displayed)
+    })
+    .await
 }
 
 /// `IsObjectiveFailed`
@@ -160,12 +185,18 @@ fn is_objective_displayed(
 /// ```text
 /// bool Function IsObjectiveFailed(int aiObjective) native
 /// ```
-fn is_objective_failed(
-    _caller: Caller<'_, State>,
-    _quest: Object,
-    _objective: Int,
+async fn is_objective_failed(
+    caller: Caller<'_, State>,
+    quest: Object,
+    objective: i32,
 ) -> Result<bool, Error> {
-    todo!()
+    with_quest(caller, quest, |quest| {
+        quest
+            .objectives
+            .get(&objective.cast_unsigned())
+            .is_some_and(|obj| obj.failed)
+    })
+    .await
 }
 
 /// `IsRunning`
@@ -318,13 +349,18 @@ async fn set_current_stage_id(caller: Caller<'_, State>, quest: Object, stage: i
 /// ```text
 /// Function SetObjectiveCompleted(int aiObjective, bool abCompleted = true) native
 /// ```
-fn set_objective_completed(
-    _caller: Caller<'_, State>,
-    _quest: Object,
-    _objective: Int,
-    _completed: bool,
+async fn set_objective_completed(
+    caller: Caller<'_, State>,
+    quest: Object,
+    objective: i32,
+    completed: bool,
 ) -> Result<(), Error> {
-    todo!()
+    with_quest_mut(caller, quest, |quest| {
+        if let Some(obj) = quest.objectives.get_mut(&objective.cast_unsigned()) {
+            obj.completed = completed;
+        }
+    })
+    .await
 }
 
 /// `SetObjectiveDisplayed`
@@ -332,14 +368,19 @@ fn set_objective_completed(
 /// ```text
 /// Function SetObjectiveDisplayed(int aiObjective, bool abDisplayed = true, bool abForce = false) native
 /// ```
-fn set_objective_displayed(
-    _caller: Caller<'_, State>,
-    _quest: Object,
-    _objective: Int,
-    _displayed: bool,
+async fn set_objective_displayed(
+    caller: Caller<'_, State>,
+    quest: Object,
+    objective: i32,
+    displayed: bool,
     _force: bool,
 ) -> Result<(), Error> {
-    todo!()
+    with_quest_mut(caller, quest, |quest| {
+        if let Some(obj) = quest.objectives.get_mut(&objective.cast_unsigned()) {
+            obj.displayed = displayed;
+        }
+    })
+    .await
 }
 
 /// `SetObjectiveFailed`
@@ -347,13 +388,18 @@ fn set_objective_displayed(
 /// ```text
 /// Function SetObjectiveFailed(int aiObjective, bool abFailed = true) native
 /// ```
-fn set_objective_failed(
-    _caller: Caller<'_, State>,
-    _quest: Object,
-    _objective: Int,
-    _failed: bool,
+async fn set_objective_failed(
+    caller: Caller<'_, State>,
+    quest: Object,
+    objective: Int,
+    failed: bool,
 ) -> Result<(), Error> {
-    todo!()
+    with_quest_mut(caller, quest, |quest| {
+        if let Some(obj) = quest.objectives.get_mut(&objective.cast_unsigned()) {
+            obj.failed = failed;
+        }
+    })
+    .await
 }
 
 /// `Start`
@@ -408,4 +454,66 @@ fn update_current_instance_global(
     _gobal: Object,
 ) -> Result<bool, Error> {
     todo!()
+}
+
+async fn with_quest<T, F>(caller: Caller<'_, State>, quest: Object, f: F) -> Result<T, Error>
+where
+    F: FnOnce(&Quest) -> T,
+{
+    let quest = caller.data().record(quest);
+
+    {
+        let quests = caller.data().globals.quests.quests.lock();
+        if let Some(quest) = quests.get(&quest) {
+            return Ok(f(quest));
+        }
+    }
+
+    let waker = Event::new();
+    let listen = waker.listen();
+    caller
+        .data()
+        .globals
+        .quests
+        .events
+        .push(QuestEvent::Load { quest, waker });
+    listen.await;
+
+    let quests = caller.data().globals.quests.quests.lock();
+    if let Some(quest) = quests.get(&quest) {
+        return Ok(f(quest));
+    }
+
+    Err(Error::msg(format!("quest {quest} failed to load")))
+}
+
+async fn with_quest_mut<T, F>(caller: Caller<'_, State>, quest: Object, f: F) -> Result<T, Error>
+where
+    F: FnOnce(&mut Quest) -> T,
+{
+    let quest = caller.data().record(quest);
+
+    {
+        let mut quests = caller.data().globals.quests.quests.lock();
+        if let Some(quest) = quests.get_mut(&quest) {
+            return Ok(f(quest));
+        }
+    }
+
+    let waker = Event::new();
+    let listen = waker.listen();
+    caller
+        .data()
+        .globals
+        .quests
+        .events
+        .push(QuestEvent::Load { quest, waker });
+    listen.await;
+
+    let mut quests = caller.data().globals.quests.quests.lock();
+    if let Some(quest) = quests.get_mut(&quest) {
+        return Ok(f(quest));
+    }
+
+    Err(Error::msg(format!("quest {quest} failed to load")))
 }

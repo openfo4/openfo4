@@ -289,6 +289,7 @@ pub struct Quest {
     pub stages_done: HashSet<StageId>,
     /// The current stage id.
     pub cur_stage: StageId,
+    pub objectives: HashMap<u32, QuestObjective>,
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
@@ -301,6 +302,10 @@ pub enum QuestState {
 
 #[derive(Debug)]
 pub enum QuestEvent {
+    Load {
+        quest: RecordId,
+        waker: Event,
+    },
     Start {
         quest: RecordId,
         waker: Event<bool>,
@@ -364,6 +369,13 @@ impl AliasData {
             Self::Location(v) => *v = None,
         }
     }
+}
+
+#[derive(Copy, Clone, Debug, Default)]
+pub struct QuestObjective {
+    pub displayed: bool,
+    pub failed: bool,
+    pub completed: bool,
 }
 
 #[derive(Clone, Debug, Default)]

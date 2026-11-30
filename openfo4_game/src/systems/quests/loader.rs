@@ -64,6 +64,11 @@ impl QuestLoader {
             );
         }
 
+        let mut objectives = HashSet::new();
+        for obj in &*data.objectives {
+            objectives.insert(u32::from(obj.objective_index));
+        }
+
         if let Some(vmad) = &data.virtual_machine_adapter
             && let Some(fragments) = &vmad.fragments
         {
@@ -172,6 +177,7 @@ impl QuestLoader {
             scenes,
             hello_topics,
             greeting_topics,
+            objectives,
         })
     }
 
