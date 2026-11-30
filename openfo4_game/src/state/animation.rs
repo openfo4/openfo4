@@ -4,6 +4,7 @@ use hashbrown::HashSet;
 use openfo4_animation::driver::AnimationDriver;
 use openfo4_asset::AssetLoader;
 use openfo4_core::ecs::{CommandBuffer, Entity, World};
+use openfo4_core::record::RecordId;
 use openfo4_esp::records::{SubgraphPerspective, SubgraphRole};
 use openfo4_tasks::TaskPool;
 use openfo4_tracing::trace_span;
@@ -44,13 +45,29 @@ pub fn update_actor_animation_graphs(world: &mut World, loader: &AssetLoader, po
             .copied()
             .collect();
 
-        for (index, graph) in graphs.subgraphs.iter().enumerate() {
-            let expected_role = if is_weapon_drawn {
-                SubgraphRole::Weapon
-            } else {
-                SubgraphRole::Mt
-            };
+        let expected_role = if is_weapon_drawn {
+            SubgraphRole::Weapon
+        } else {
+            SubgraphRole::Mt
+        };
 
+        // Avoid recomputing the current graph if no properties have changed compared
+        // to the last frame.
+        // Computing the graph is expensive and actors rarely change it.
+        if let Some(active) = &active_graph {
+            if active.actor_keywords.len() == keywords.len()
+                && active
+                    .actor_keywords
+                    .iter()
+                    .all(|kw| keywords.contains(*kw))
+                && active.target_keywords == weapon_keywords
+                && active.role == expected_role
+            {
+                continue;
+            }
+        }
+
+        for (index, graph) in graphs.subgraphs.iter().enumerate() {
             if graph.flags.role != expected_role {
                 continue;
             }
@@ -88,7 +105,7 @@ pub fn update_actor_animation_graphs(world: &mut World, loader: &AssetLoader, po
             continue;
         };
 
-        if active_graph.is_some_and(|v| v.0 == active_index) {
+        if active_graph.is_some_and(|v| v.index == active_index) {
             continue;
         }
 
@@ -116,14 +133,27 @@ pub fn update_actor_animation_graphs(world: &mut World, loader: &AssetLoader, po
             // Continue as if we loaded the behavior files successfully,
             // otherwise we would reload the same (broken) behavior every
             // frame.
-            buffer.insert_one(entity, ActiveAnimationGraph(active_index));
+            buffer.insert_one(
+                entity,
+                ActiveAnimationGraph {
+                    index: active_index,
+                    actor_keywords: keywords.iter().collect(),
+                    target_keywords: weapon_keywords.clone(),
+                    role: expected_role,
+                },
+            );
             continue;
         };
 
         buffer.insert(
             entity,
             (
-                ActiveAnimationGraph(active_index),
+                ActiveAnimationGraph {
+                    index: active_index,
+                    actor_keywords: keywords.iter().collect(),
+                    target_keywords: weapon_keywords.clone(),
+                    role: expected_role,
+                },
                 AnimationDriver::new(Arc::new(behavior.graph)),
                 behavior.clips,
                 ActiveBehaviorGraphs(behavior.behavior_files.clone()),
@@ -134,5 +164,10 @@ pub fn update_actor_animation_graphs(world: &mut World, loader: &AssetLoader, po
     buffer.run_on(world);
 }
 
-#[derive(Copy, Clone, Debug)]
-struct ActiveAnimationGraph(usize);
+#[derive(Clone, Debug)]
+struct ActiveAnimationGraph {
+    index: usize,
+    actor_keywords: HashSet<RecordId>,
+    target_keywords: HashSet<RecordId>,
+    role: SubgraphRole,
+}

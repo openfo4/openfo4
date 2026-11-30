@@ -64,6 +64,14 @@ impl ObjectKeywords {
             self.keywords.remove(&keyword);
         }
     }
+
+    pub fn len(&self) -> usize {
+        self.keywords.len()
+    }
+
+    pub fn iter(&self) -> impl Iterator<Item = RecordId> {
+        self.keywords.iter().copied()
+    }
 }
 
 /// A body part of an actor.
