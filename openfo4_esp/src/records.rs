@@ -4626,7 +4626,7 @@ bitflags! {
 
 impl_decode_bitflags!(QuestStageLogEntryFlags: u8);
 
-#[derive(Clone, Debug, Record)]
+#[derive(Clone, Debug, Record, Default)]
 #[record(ordered)]
 pub struct QuestObjective {
     #[record("QOBJ")]
@@ -4640,7 +4640,7 @@ pub struct QuestObjective {
 }
 
 bitflags! {
-    #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+    #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash)]
     pub struct QuestObjectiveFlags: u32 {
         const OR_WITH_PREVIOUS = 0x01;
         const NO_STATS_TRACKING = 0x02;
