@@ -48,7 +48,7 @@ impl GraphNode for DirectAt {
         let camera = Vec3::new(camera_x, camera_y, camera_z) * 10000.0;
 
         let mut constraints = HashMap::new();
-        let mut bone = ctx.skeleton().bones.get(source_bone_index).unwrap();
+        let mut bone = ctx.skeleton().bones().get(source_bone_index).unwrap();
 
         let mut is_in_chain = false;
         let mut chain = Vec::new();
@@ -70,7 +70,7 @@ impl GraphNode for DirectAt {
 
             let parent = ctx
                 .skeleton()
-                .bones
+                .bones()
                 .iter()
                 .find(|b| b.children.contains(&bone.index))
                 .unwrap();

@@ -11,9 +11,9 @@ pub fn mesh_skinning(world: &World, objects: &HashMap<Entity, ObjectHandle>, sha
     let _span = trace_span!("mesh_skinning").entered();
 
     for (skeleton, equipment) in world.query::<(&SkeletonInstance, &mut Equipment)>().iter() {
-        let mut bone_transforms = HashMap::with_capacity(skeleton.skeleton.bones.len());
-        for bone in &skeleton.skeleton.bones {
-            let bind_pose = skeleton.bones_bind_pose.get(&bone.index).unwrap();
+        let mut bone_transforms = HashMap::with_capacity(skeleton.skeleton.bones().len());
+        for bone in skeleton.skeleton.bones() {
+            let bind_pose = skeleton.skeleton.bind_pose(bone.index).unwrap();
             let transform = skeleton.transforms.global(bone.index);
 
             let mat = transform.compute_matrix() * bind_pose.compute_matrix().inverse();

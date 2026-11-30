@@ -99,8 +99,8 @@ impl ActorSkeleton {
             .await
             .unwrap();
 
-        let skeleton = load_skeleton(&skeleton_file, &nif_skeleton).unwrap();
-        let skeleton = merge_skeletons(&nif_skeleton, &skeleton);
+        let bones = load_skeleton(&skeleton_file, &nif_skeleton).unwrap();
+        let skeleton = merge_skeletons(&nif_skeleton, bones);
         let ragdoll_skeleton = load_ragdoll_skeleton(&skeleton_file);
 
         let ragdoll_skeleton_ptr = skeleton_file.iter().find_map(|data| match data {
@@ -150,7 +150,7 @@ impl ActorSkeleton {
         );
 
         let mut ready_bones = Vec::new();
-        for bone in &self.skeleton.bones {
+        for bone in self.skeleton.bones() {
             if nodes.contains_key(&bone.name.to_lowercase()) {
                 ready_bones.push(bone);
             }
@@ -167,7 +167,7 @@ impl ActorSkeleton {
             world.insert(entity, (BoneMarker, bone.transform)).unwrap();
 
             for index in &bone.children {
-                let child_bone = &self.skeleton.bones[*index];
+                let child_bone = &self.skeleton.bones()[*index];
                 if nodes.contains_key(&child_bone.name.to_lowercase()) {
                     continue;
                 }
@@ -196,7 +196,7 @@ impl ActorSkeleton {
     }
 }
 
-fn load_skeleton(file: &HkxFile, nif: &NifScene) -> Option<Skeleton> {
+fn load_skeleton(file: &HkxFile, nif: &NifScene) -> Option<Vec<Bone>> {
     for object in file.iter() {
         match object {
             HkObject::Skeleton(data)
@@ -235,7 +235,7 @@ fn load_skeleton(file: &HkxFile, nif: &NifScene) -> Option<Skeleton> {
                     bones[*parent as usize].children.push(index);
                 }
 
-                return Some(Skeleton { bones });
+                return Some(bones);
             }
             _ => (),
         }
@@ -244,14 +244,13 @@ fn load_skeleton(file: &HkxFile, nif: &NifScene) -> Option<Skeleton> {
     None
 }
 
-fn merge_skeletons(nif: &NifScene, hkx: &Skeleton) -> Skeleton {
+fn merge_skeletons(nif: &NifScene, mut bones_out: Vec<Bone>) -> Skeleton {
     // Create the union of bones of the NIF and HKX skeleton.
     // Bones with the same names refer to the same bone in both files.
     // Note that we must keep the indcies of the HKX bones intact
     // because they are used to map animations tracks.
 
-    let mut skeleton = hkx.clone();
-    for bone in &mut skeleton.bones {
+    for bone in &mut bones_out {
         bone.name = bone.name.to_lowercase();
     }
 
@@ -265,11 +264,11 @@ fn merge_skeletons(nif: &NifScene, hkx: &Skeleton) -> Skeleton {
 
         let name = node.name.to_lowercase();
 
-        let index = match skeleton.bones.iter().find(|b| b.name == name) {
+        let index = match bones_out.iter().find(|b| b.name == name) {
             Some(bone) => bone.index,
             None => {
-                let index = skeleton.bones.len();
-                skeleton.bones.push(Bone {
+                let index = bones_out.len();
+                bones_out.push(Bone {
                     index,
                     name,
                     children: Vec::new(),
@@ -278,7 +277,7 @@ fn merge_skeletons(nif: &NifScene, hkx: &Skeleton) -> Skeleton {
 
                 if let Some(parent) = nif.nodes.parent_key(key) {
                     let parent_bone_index = *bones.get(&parent).unwrap();
-                    let parent_bone = &mut skeleton.bones[parent_bone_index];
+                    let parent_bone = &mut bones_out[parent_bone_index];
 
                     parent_bone.children.push(index);
                 }
@@ -296,7 +295,7 @@ fn merge_skeletons(nif: &NifScene, hkx: &Skeleton) -> Skeleton {
         }
     }
 
-    skeleton
+    Skeleton::new(bones_out)
 }
 
 fn load_ragdoll_skeleton(hkx: &HkxFile) -> Option<Skeleton> {
@@ -340,7 +339,7 @@ fn load_ragdoll_skeleton(hkx: &HkxFile) -> Option<Skeleton> {
         }
     }
 
-    Some(Skeleton { bones })
+    Some(Skeleton::new(bones))
 }
 
 /// Maps bone transforms of one [`Skeleton`] A to bone transforms of another [`Skeleton`] B.
