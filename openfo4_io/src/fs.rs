@@ -1,5 +1,6 @@
 use std::fmt::{self, Debug, Formatter};
 use std::io::{self, Error, ErrorKind};
+use std::mem::DropGuard;
 use std::path::Path;
 
 pub struct File {
@@ -146,10 +147,14 @@ where
 {
     pub fn new(reader: T) -> Self {
         const DEFUALT_BUFFER_SIZE: usize = 8192;
+        Self::with_capacity(DEFUALT_BUFFER_SIZE, reader)
+    }
 
+    /// Creates a new `Cursor` with the given internal buffer capacity.
+    pub fn with_capacity(capacity: usize, reader: T) -> Self {
         Self {
             reader,
-            buffer: Vec::with_capacity(DEFUALT_BUFFER_SIZE),
+            buffer: Vec::with_capacity(capacity),
             position: 0,
         }
     }
@@ -192,7 +197,16 @@ where
     /// Reads some bytes into the given buffer.
     ///
     /// Returns the number of bytes read. The position will be advanced by the number of bytes
-    /// read. The position is unaffected if an error is returned.
+    /// read.
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`Error`] if the underlying [`AsyncReadAt`] source is being read from and
+    /// returns an [`Error`].
+    ///
+    /// In this case:
+    /// - The position of the cursor is not moved.
+    /// - The contents of `buf` are undefined.
     pub async fn read(&mut self, mut buf: &mut [u8]) -> io::Result<usize> {
         let buffered_bytes_copied = self.fill_from_buffer(buf);
         buf = &mut buf[buffered_bytes_copied..];
@@ -201,26 +215,61 @@ where
             return Ok(buffered_bytes_copied);
         }
 
+        if buf.len() >= self.buffer.capacity() {
+            let bytes_read = self
+                .reader
+                .read_at(&mut buf, self.position + buffered_bytes_copied as u64)
+                .await?;
+
+            self.buffer.clear();
+            self.position += (buffered_bytes_copied + bytes_read) as u64;
+            return Ok(buffered_bytes_copied + bytes_read);
+        }
+
         // If the read is small attempt to fill the buffer with it.
-        let mut bytes = vec![0; usize::max(buf.len(), self.buffer.capacity())];
+        self.buffer.resize(self.buffer.capacity(), 0);
+
+        // If the following read fails or is cancelled the contents of our
+        // `buffer` are in an unknown state.
+        // We may have already copied some bytes from our `buffer` into the
+        // destination `buf`, but our `buffer` is now potentially rewritten,
+        // so we cannot redo the copy in the next `read` operation and must
+        // erase our buffer contents.
+        let mut buffer = DropGuard::new(&mut self.buffer, |buffer| {
+            buffer.clear();
+        });
+
         let bytes_read = self
             .reader
-            .read_at(&mut bytes, self.position + buffered_bytes_copied as u64)
+            .read_at(&mut buffer, self.position + buffered_bytes_copied as u64)
             .await?;
 
-        bytes.truncate(bytes_read);
+        DropGuard::dismiss(buffer);
 
-        let read_bytes_copied = usize::min(buf.len(), bytes.len());
-        buf[..read_bytes_copied].copy_from_slice(&bytes[..read_bytes_copied]);
+        self.buffer.truncate(bytes_read);
 
-        debug_assert_eq!(buffered_bytes_copied, self.buffer.len());
-        self.buffer.clear();
-        self.buffer.extend(&bytes[read_bytes_copied..]);
+        let bytes_copied = self.fill_from_buffer(buf);
+        self.buffer.copy_within(bytes_copied.., 0);
+        self.buffer.truncate(self.buffer.len() - bytes_copied);
 
-        self.position += (buffered_bytes_copied + read_bytes_copied) as u64;
-        Ok(buffered_bytes_copied + read_bytes_copied)
+        let delta = buffered_bytes_copied + bytes_copied;
+        self.position += delta as u64;
+
+        Ok(delta)
     }
 
+    /// Reads the exact number of bytes needed to fill the given `dst` buffer.
+    ///
+    /// The position of the cursor will be advanced by `dst.len()` bytes.
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`Error`] if the underlying [`AsyncReadAt`] source is being read from and
+    /// returns an [`Error`].
+    ///
+    /// In this case:
+    /// - The position of the cursor is not moved.
+    /// - The contents of `buf` are undefined.
     pub async fn read_exact(&mut self, mut buf: &mut [u8]) -> io::Result<()> {
         let prev_pos = self.position;
 
@@ -374,7 +423,7 @@ mod tests {
                 return Ok(0);
             }
 
-            let bytes_written = self.0.len() - offset as usize;
+            let bytes_written = usize::min(buf.len(), self.0.len() - offset as usize);
             buf[..bytes_written]
                 .copy_from_slice(&self.0[offset as usize..offset as usize + bytes_written]);
             Ok(bytes_written)
@@ -386,7 +435,7 @@ mod tests {
         let reader = TestBuffer(vec![
             0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
         ]);
-        let mut cursor = Cursor::new(reader);
+        let mut cursor = Cursor::with_capacity(3, reader);
 
         for i in 0..8 {
             let mut buf = [0; 2];
@@ -397,9 +446,29 @@ mod tests {
     }
 
     #[test]
+    fn cursor_read_big_read() {
+        let reader = TestBuffer(vec![
+            0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
+        ]);
+        let mut cursor = Cursor::with_capacity(3, reader);
+
+        let mut buf = [0; 2];
+        block_on(cursor.read(&mut buf)).unwrap();
+        assert_eq!(buf, [0, 1]);
+
+        let mut buf = [0; 9];
+        block_on(cursor.read(&mut buf)).unwrap();
+        assert_eq!(buf, [2, 3, 4, 5, 6, 7, 8, 9, 10]);
+
+        let mut buf = [0; 2];
+        block_on(cursor.read(&mut buf)).unwrap();
+        assert_eq!(buf, [11, 12]);
+    }
+
+    #[test]
     fn cursor_seek_forward() {
         let reader = TestBuffer(vec![0, 1, 2, 3, 4, 5, 6, 7]);
-        let mut cursor = Cursor::new(reader);
+        let mut cursor = Cursor::with_capacity(3, reader);
 
         let mut buf = [0; 2];
         let bytes_read = block_on(cursor.read(&mut buf)).unwrap();
