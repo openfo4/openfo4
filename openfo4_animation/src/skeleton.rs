@@ -6,13 +6,24 @@ use openfo4_core::ecs::Entity;
 
 #[derive(Clone, Debug, Default)]
 pub struct Skeleton {
-    pub bones: Vec<Bone>,
+    bones: Vec<Bone>,
+    bind_poses: Vec<Transform>,
+    root_bones: Vec<usize>,
 }
 
 impl Skeleton {
-    pub fn bind_pose_bone_transforms(&self) -> Vec<Transform> {
+    pub fn new(bones: Vec<Bone>) -> Self {
+        for (index, bone) in bones.iter().enumerate() {
+            assert_eq!(
+                bone.index, index,
+                "inconsistent bone order (this is not yet supported)"
+            );
+        }
+
         let mut parents = HashMap::new();
-        for bone in &self.bones {
+        let mut root_bones = Vec::new();
+
+        for bone in &bones {
             for child in &bone.children {
                 parents.insert(child, bone.index);
             }
@@ -21,15 +32,16 @@ impl Skeleton {
         let mut transforms = HashMap::new();
         let mut queue = VecDeque::new();
 
-        for bone in &self.bones {
+        for bone in &bones {
             if !parents.contains_key(&bone.index) {
+                root_bones.push(bone.index);
                 queue.push_back(bone.index);
                 transforms.insert(bone.index, bone.transform);
             }
         }
 
         while let Some(index) = queue.pop_front() {
-            let bone = &self.bones[index];
+            let bone = &bones[index];
             let mut transform = bone.transform;
 
             if let Some(parent) = parents.get(&index) {
@@ -41,29 +53,27 @@ impl Skeleton {
             queue.extend(&bone.children);
         }
 
-        self.bones
+        let bind_poses: Vec<Transform> = bones
             .iter()
             .map(|bone| *transforms.get(&bone.index).unwrap())
-            .collect()
+            .collect();
+
+        debug_assert_eq!(bones.len(), bind_poses.len());
+
+        Self {
+            bones,
+            bind_poses,
+            root_bones,
+        }
     }
 
-    pub fn root_bones(&self) -> Vec<&Bone> {
-        let mut parents = HashSet::new();
+    pub fn bones(&self) -> &[Bone] {
+        &self.bones
+    }
 
-        for bone in &self.bones {
-            for children in &bone.children {
-                parents.insert(*children);
-            }
-        }
-
-        let mut root_bones = Vec::new();
-        for bone in &self.bones {
-            if !parents.contains(&bone.index) {
-                root_bones.push(bone);
-            }
-        }
-
-        root_bones
+    /// Returns the bind pose transformation for the given `bone`.
+    pub fn bind_pose(&self, bone: usize) -> Option<Transform> {
+        self.bind_poses.get(bone).copied()
     }
 }
 
@@ -86,42 +96,27 @@ pub struct BoneMarker;
 pub struct SkeletonInstance {
     pub skeleton: Skeleton,
     pub bones: HashMap<usize, Entity>,
-    pub bones_bind_pose: HashMap<usize, Transform>,
-    pub root_bones: Vec<Entity>,
     pub culled: HashSet<usize>,
     pub transforms: BoneTransformHierarchy,
 }
 
 impl SkeletonInstance {
     pub fn new(skeleton: Skeleton, bones: HashMap<usize, Entity>) -> Self {
-        let root_bones = skeleton
-            .root_bones()
-            .iter()
-            .map(|bone| *bones.get(&bone.index).unwrap())
-            .collect();
-
-        let mut bones_bind_pose = HashMap::new();
-        for (bone, transform) in skeleton
-            .bones
-            .iter()
-            .zip(skeleton.bind_pose_bone_transforms())
-        {
-            bones_bind_pose.insert(bone.index, transform);
-        }
-
         let mut transforms = BoneTransformHierarchy::default();
+
         let mut queue: VecDeque<_> = skeleton
-            .root_bones()
+            .root_bones
             .iter()
-            .map(|bone| (bone.index, None))
+            .map(|index| (*index, None))
             .collect();
+
         while let Some((id, parent)) = queue.pop_front() {
             let bone = &skeleton.bones[id];
             let key = transforms.hierarchy.append(parent, bone.transform);
             transforms.bones.insert(id, key);
 
-            let global = bones_bind_pose.get(&id).unwrap();
-            transforms.global.insert(key, *global);
+            let global = skeleton.bind_pose(bone.index).unwrap();
+            transforms.global.insert(key, global);
 
             for child in &bone.children {
                 queue.push_back((*child, Some(key)));
@@ -135,8 +130,6 @@ impl SkeletonInstance {
         Self {
             skeleton,
             bones,
-            bones_bind_pose,
-            root_bones,
             culled: HashSet::new(),
             transforms,
         }

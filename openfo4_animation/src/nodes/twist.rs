@@ -35,7 +35,7 @@ impl GraphNode for Twist {
 
             let Some(next_bone) = ctx
                 .skeleton()
-                .bones
+                .bones()
                 .iter()
                 .find(|v| v.children.contains(&bone))
             else {
