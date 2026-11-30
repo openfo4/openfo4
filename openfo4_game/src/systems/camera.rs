@@ -2,8 +2,6 @@ use glam::{Quat, Vec3};
 use openfo4_animation::skeleton::SkeletonInstance;
 use openfo4_common::components::{GlobalTransform, Transform};
 use openfo4_core::ecs::{CommandBuffer, Entity, World};
-use openfo4_input::keyboard::KeyCode;
-use openfo4_window::events::WindowEvent;
 
 // Distances in CK units.
 const CAMERA_DISTANCE_MIN: f32 = 150.0;
@@ -35,12 +33,12 @@ pub fn attach_camera(world: &mut World, entity: Entity) {
 
     let bone_index = skeleton
         .skeleton
-        .bones
+        .bones()
         .iter()
         .find_map(|bone| (bone.name.to_lowercase() == "camera").then_some(bone.index))
         .unwrap();
 
-    let transform = *skeleton.bones_bind_pose.get(&bone_index).unwrap();
+    let transform = skeleton.skeleton.bind_pose(bone_index).unwrap();
 
     let camera_entity = skeleton.bones[&bone_index];
     drop(skeleton);

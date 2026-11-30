@@ -372,9 +372,7 @@ impl Asset for NifScene {
             .await;
         };
 
-        let skeleton = visitor.build_skeleton.then(|| Skeleton {
-            bones: visitor.bones,
-        });
+        let skeleton = visitor.build_skeleton.then(|| Skeleton::new(visitor.bones));
 
         Ok(Self {
             nodes: visitor.nodes,

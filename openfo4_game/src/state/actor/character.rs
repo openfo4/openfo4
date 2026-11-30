@@ -249,7 +249,7 @@ impl ActorCharacter {
             let Some(root_bone) = self
                 .skeleton
                 .skeleton
-                .bones
+                .bones()
                 .iter()
                 .find(|bone| bone.name.to_lowercase() == body_part.start_bone.to_lowercase())
             else {
@@ -263,7 +263,7 @@ impl ActorCharacter {
                 bones.push(bone.index);
 
                 for children in &bone.children {
-                    let b = &self.skeleton.skeleton.bones[*children];
+                    let b = &self.skeleton.skeleton.bones()[*children];
 
                     if !self
                         .body_parts

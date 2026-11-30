@@ -49,14 +49,14 @@ pub fn drive_animations<T>(
                     driver.reset();
 
                     for index in skeleton.culled.drain() {
-                        let transform = *skeleton.bones_bind_pose.get(&index).unwrap();
+                        let transform = skeleton.skeleton.bind_pose(index).unwrap();
                         skeleton.transforms.set_local(index, transform);
                     }
                 }
                 GameEvent::CullBone(name) => {
                     let index = skeleton
                         .skeleton
-                        .bones
+                        .bones()
                         .iter()
                         .position(|b| b.name.to_lowercase() == name.to_lowercase())
                         .unwrap();
@@ -72,12 +72,12 @@ pub fn drive_animations<T>(
                 GameEvent::UncullBone(name) => {
                     let index = skeleton
                         .skeleton
-                        .bones
+                        .bones()
                         .iter()
                         .position(|b| b.name.to_lowercase() == name.to_lowercase())
                         .unwrap();
 
-                    let transform = *skeleton.bones_bind_pose.get(&index).unwrap();
+                    let transform = skeleton.skeleton.bind_pose(index).unwrap();
 
                     skeleton.transforms.set_local(index, transform);
                     skeleton.culled.remove(&index);

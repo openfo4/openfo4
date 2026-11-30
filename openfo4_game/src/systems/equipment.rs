@@ -103,7 +103,7 @@ pub fn equip_item(
                 for name in &skin.bones {
                     let Some(bone) = skeleton
                         .skeleton
-                        .bones
+                        .bones()
                         .iter()
                         .find(|b| b.name.to_lowercase() == name.to_lowercase())
                     else {
@@ -137,7 +137,7 @@ pub fn equip_item(
                 // the skeleton bone should be preferred.
                 let root = match skeleton
                     .skeleton
-                    .bones
+                    .bones()
                     .iter()
                     .find(|b| b.name.to_lowercase() == node.attaches.to_lowercase())
                 {
@@ -205,7 +205,7 @@ pub fn equip_item(
                         // Skip the node if it matches the name of another bone.
                         let has_other_bone_name = skeleton
                             .skeleton
-                            .bones
+                            .bones()
                             .iter()
                             .any(|b| b.name.to_lowercase() == child_node.name.to_lowercase());
 
