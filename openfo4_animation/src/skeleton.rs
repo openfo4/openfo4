@@ -1,6 +1,6 @@
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::range::Range;
 
-use openfo4_common::collections::hierarchy::{Hierarchy, Key};
 use openfo4_common::components::Transform;
 use openfo4_core::ecs::Entity;
 
@@ -102,30 +102,7 @@ pub struct SkeletonInstance {
 
 impl SkeletonInstance {
     pub fn new(skeleton: Skeleton, bones: HashMap<usize, Entity>) -> Self {
-        let mut transforms = BoneTransformHierarchy::default();
-
-        let mut queue: VecDeque<_> = skeleton
-            .root_bones
-            .iter()
-            .map(|index| (*index, None))
-            .collect();
-
-        while let Some((id, parent)) = queue.pop_front() {
-            let bone = &skeleton.bones[id];
-            let key = transforms.hierarchy.append(parent, bone.transform);
-            transforms.bones.insert(id, key);
-
-            let global = skeleton.bind_pose(bone.index).unwrap();
-            transforms.global.insert(key, global);
-
-            for child in &bone.children {
-                queue.push_back((*child, Some(key)));
-            }
-        }
-
-        for bone in &skeleton.bones {
-            transforms.set_local(bone.index, bone.transform);
-        }
+        let transforms = BoneTransformHierarchy::new(&skeleton);
 
         Self {
             skeleton,
@@ -141,23 +118,84 @@ pub struct Culled;
 
 #[derive(Clone, Debug, Default)]
 pub struct BoneTransformHierarchy {
-    hierarchy: Hierarchy<Transform>,
-    // FIXME: Use VecMap instead.
-    global: HashMap<Key, Transform>,
-    bones: HashMap<usize, Key>,
+    // Our skeleton is a tree, i.e. each node has at most one parent.
+    // When we update the local transform of a bone we need to update
+    // the transform of all children recursively.
+    // We can order the bones in a DFS preorder-like structure where each node
+    // is always followed by its children to avoid having to allocate
+    // extra memory for this step.
+    bones: Box<[Range<usize>]>,
+    parents: Box<[Option<usize>]>,
+    local: Box<[Transform]>,
+    global: Box<[Transform]>,
     updated: Vec<usize>,
 }
 
 impl BoneTransformHierarchy {
+    fn new(skeleton: &Skeleton) -> Self {
+        let mut bones = vec![Range { start: 0, end: 0 }; skeleton.bones.len()];
+        let mut local = Vec::with_capacity(skeleton.bones.len());
+        let mut global = Vec::with_capacity(skeleton.bones.len());
+        let mut parents = Vec::with_capacity(skeleton.bones.len());
+
+        let mut visited = vec![false; skeleton.bones.len()];
+        let mut stack = Vec::new();
+
+        for index in &skeleton.root_bones {
+            stack.push((*index, None));
+        }
+
+        while let Some((index, parent)) = stack.pop() {
+            let bone = &skeleton.bones[index];
+
+            if visited[index] {
+                let end = local.len();
+                bones[bone.index].end = end;
+                continue;
+            }
+
+            visited[bone.index] = true;
+
+            let index = local.len();
+            local.push(bone.transform);
+            global.push(Transform::IDENTITY);
+            parents.push(parent);
+            bones[bone.index].start = index;
+
+            // Visit the node again after visiting all children.
+            stack.push((bone.index, parent));
+
+            for child in &bone.children {
+                stack.push((*child, Some(index)));
+            }
+        }
+
+        // Set global transform for all bones.
+        for index in 0..local.len() {
+            match parents[index] {
+                Some(parent) => global[index] = global[parent] * local[index],
+                None => global[index] = local[index],
+            }
+        }
+
+        Self {
+            bones: bones.into_boxed_slice(),
+            parents: parents.into_boxed_slice(),
+            local: local.into_boxed_slice(),
+            global: global.into_boxed_slice(),
+            updated: Vec::new(),
+        }
+    }
+
     pub fn local(&self, bone: usize) -> Transform {
-        let key = *self.bones.get(&bone).unwrap();
-        *self.hierarchy.get(key).unwrap()
+        let Range { start, end: _ } = *self.bones.get(bone).unwrap();
+        self.local[start]
     }
 
     /// Returns the global [`Transform`] of the given `bone` relative to the skeleton root.
     pub fn global(&self, bone: usize) -> Transform {
-        let key = self.bones.get(&bone).unwrap();
-        *self.global.get(key).unwrap()
+        let Range { start, end: _ } = *self.bones.get(bone).unwrap();
+        self.global[start]
     }
 
     pub(crate) fn set_local(&mut self, bone: usize, transform: Transform) {
@@ -166,33 +204,111 @@ impl BoneTransformHierarchy {
     }
 
     pub fn set_local_untracked(&mut self, bone: usize, transform: Transform) {
-        let key = *self.bones.get(&bone).unwrap();
-        *self.hierarchy.get_mut(key).unwrap() = transform;
-        self.update_global(key, transform);
-    }
+        let Range { start, end } = *self.bones.get(bone).unwrap();
+        self.local[start] = transform;
 
-    fn update_global(&mut self, root: Key, local_root: Transform) {
-        let mut global_root = local_root;
-        if let Some(parent) = self.hierarchy.parent_key(root) {
-            let parent = self.global[&parent];
-            global_root = parent * local_root;
+        match self.parents[start] {
+            Some(parent) => self.global[start] = self.global[parent] * transform,
+            None => self.global[start] = transform,
         }
 
-        let mut queue = vec![(root, global_root)];
-        while let Some((key, global)) = queue.pop() {
-            self.global.insert(key, global);
-
-            for (child, local) in self.hierarchy.children(key).into_iter().flatten() {
-                queue.push((child, global * *local));
-            }
+        for index in start + 1..end {
+            let parent = self.parents[index].unwrap();
+            self.global[index] = self.global[parent] * self.local[index];
         }
     }
 
     pub(crate) fn drain_updated_local(&mut self) -> impl Iterator<Item = (usize, Transform)> {
         self.updated.drain(..).map(|index| {
-            let key = *self.bones.get(&index).unwrap();
-            let transform = *self.hierarchy.get(key).unwrap();
+            let Range { start, end: _ } = *self.bones.get(index).unwrap();
+            let transform = self.local[start];
+
             (index, transform)
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::range::Range;
+
+    use glam::Vec3;
+    use openfo4_common::components::Transform;
+
+    use crate::skeleton::{Bone, BoneTransformHierarchy, Skeleton};
+
+    fn make_bone<const N: usize>(index: usize, children: [usize; N]) -> Bone {
+        Bone {
+            index,
+            name: "".to_owned(),
+            children: children.into(),
+            transform: Transform::from_translation(Vec3::new(1.0, index as f32, 0.0)),
+        }
+    }
+
+    #[test]
+    fn bone_transform_hierarchy() {
+        let skeleton = Skeleton::new(vec![
+            make_bone(0, [1, 2, 3]),
+            make_bone(1, [4, 5]),
+            make_bone(2, []),
+            make_bone(3, [10]),
+            make_bone(4, []),
+            make_bone(5, [6, 7, 8]),
+            make_bone(6, []),
+            make_bone(7, [9]),
+            make_bone(8, []),
+            make_bone(9, []),
+            make_bone(10, [11, 12]),
+            make_bone(11, []),
+            make_bone(12, []),
+        ]);
+
+        let mut hierarchy = BoneTransformHierarchy::new(&skeleton);
+        assert_eq!(
+            *hierarchy.bones,
+            [
+                Range { start: 0, end: 13 },
+                Range { start: 6, end: 13 },
+                Range { start: 5, end: 6 },
+                Range { start: 1, end: 5 },
+                Range { start: 12, end: 13 },
+                Range { start: 7, end: 12 },
+                Range { start: 11, end: 12 },
+                Range { start: 9, end: 11 },
+                Range { start: 8, end: 9 },
+                Range { start: 10, end: 11 },
+                Range { start: 2, end: 5 },
+                Range { start: 4, end: 5 },
+                Range { start: 3, end: 4 },
+            ]
+        );
+
+        for index in 0..skeleton.bones.len() {
+            assert_eq!(hierarchy.local(index).translation.y, index as f32);
+        }
+
+        assert_eq!(hierarchy.global(0).translation.x, 1.0);
+        assert_eq!(hierarchy.global(1).translation.x, 2.0);
+        assert_eq!(hierarchy.global(2).translation.x, 2.0);
+        assert_eq!(hierarchy.global(3).translation.x, 2.0);
+        assert_eq!(hierarchy.global(4).translation.x, 3.0);
+        assert_eq!(hierarchy.global(5).translation.x, 3.0);
+        assert_eq!(hierarchy.global(6).translation.x, 4.0);
+        assert_eq!(hierarchy.global(7).translation.x, 4.0);
+        assert_eq!(hierarchy.global(8).translation.x, 4.0);
+        assert_eq!(hierarchy.global(9).translation.x, 5.0);
+        assert_eq!(hierarchy.global(10).translation.x, 3.0);
+        assert_eq!(hierarchy.global(11).translation.x, 4.0);
+        assert_eq!(hierarchy.global(12).translation.x, 4.0);
+
+        hierarchy.set_local(5, Transform::from_translation(Vec3::Z));
+        for index in 0..skeleton.bones.len() {
+            if index >= 5 && index <= 9 {
+                assert_eq!(hierarchy.global(index).translation.z, 1.0);
+            } else {
+                assert_eq!(hierarchy.global(index).translation.z, 0.0);
+            }
+        }
     }
 }
