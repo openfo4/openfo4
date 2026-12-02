@@ -18,6 +18,7 @@ use thiserror::Error;
 
 use crate::assets::nif::{LoadNifFlags, NifKey, NifScene};
 use crate::components::WorldSpace;
+use crate::state::animation::SkeletonAnchors;
 use crate::state::esp::EspLoader;
 use crate::state::hardcoded::DAMAGE_TYPE_PHYSICAL;
 use crate::state::hardcoded::fallout4::KEYWORD_REMAP_MUZZLE_TO_PROJECTILE_NODE;
@@ -292,6 +293,7 @@ impl EquipmentItemModels {
         // but this is not good because it may reshuffle the entity archetype data.
         let skeleton = world.remove_one::<SkeletonInstance>(root).unwrap();
         let mut equipment = world.remove_one::<Equipment>(root).unwrap();
+        let mut anchors = world.remove_one::<SkeletonAnchors>(root).unwrap();
 
         let mut keys = HashMap::new();
         let mut children = HashMap::<_, Vec<_>>::new();
@@ -312,7 +314,16 @@ impl EquipmentItemModels {
                 None
             };
 
-            let key = equip_item(root, scene, &skeleton, world, &mut equipment, parent_key);
+            let key = equip_item(
+                root,
+                scene,
+                &skeleton,
+                &mut anchors,
+                world,
+                &mut equipment,
+                parent_key,
+                LoadNifFlags::GRAPHICS,
+            );
             keys.insert(index, key);
 
             if let Some(children) = children.remove(&index) {
@@ -345,7 +356,7 @@ impl EquipmentItemModels {
             }
         });
 
-        world.insert(root, (skeleton, equipment)).unwrap();
+        world.insert(root, (skeleton, equipment, anchors)).unwrap();
 
         AttachedScenes {
             keys: keys.into_values().collect(),

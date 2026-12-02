@@ -1,10 +1,9 @@
 use std::f32::consts::PI;
 
 use glam::{Quat, Vec3};
-use openfo4_animation::skeleton::BoneMarker;
+use openfo4_animation::skeleton::SkeletonInstance;
 use openfo4_common::components::{Axis, Color, GlobalTransform, PointLight, Transform};
 use openfo4_core::ecs::World;
-use openfo4_core::hierarchy::Children;
 use openfo4_game::cell::CellId;
 use openfo4_game::components::{Camera, NiTransform, Player, TriggerBox, WorldSpace};
 use openfo4_game::render::HitscanRaycast;
@@ -152,24 +151,17 @@ pub fn draw_cell_boundaries(world: &World, gizmos: &Gizmos) {
 }
 
 pub fn draw_skeletons(world: &World, gizmos: &Gizmos) {
-    for (transform, _, children) in world
-        .query::<(&GlobalTransform, &BoneMarker, Option<&Children>)>()
+    for (transform, skeleton) in world
+        .query::<(&GlobalTransform, &SkeletonInstance)>()
         .iter()
     {
-        let Some(children) = children else {
-            continue;
-        };
+        for bone in skeleton.skeleton.bones() {
+            let a = transform.0 * skeleton.transforms.global(bone.index);
 
-        for children in &children.0 {
-            let Ok(child_transform) = world.get::<&GlobalTransform>(*children) else {
-                continue;
-            };
-
-            gizmos.line(
-                transform.0.translation,
-                child_transform.0.translation,
-                COLOR,
-            );
+            for child in &bone.children {
+                let b = transform.0 * skeleton.transforms.global(*child);
+                gizmos.line(a.translation, b.translation, COLOR);
+            }
         }
     }
 }

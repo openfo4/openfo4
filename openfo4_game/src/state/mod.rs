@@ -291,6 +291,7 @@ impl GameState {
             &mut self.event_bus,
         );
         bounce_animation_events(&mut self.event_bus);
+        animation::sync_skeleton_anchors(&mut self.world);
 
         handle_weapon_fire_requests(
             &mut self.world,

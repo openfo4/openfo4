@@ -100,7 +100,7 @@ pub trait Instantiate {
         root: Entity,
         flags: LoadNifFlags,
     ) where
-        F: FnMut(&'a Self::Node, Entity);
+        F: FnMut(Key, &'a Self::Node, Entity);
 }
 
 impl Instantiate for Handle<NifScene> {
@@ -114,7 +114,7 @@ impl Instantiate for Handle<NifScene> {
         root: Entity,
         flags: LoadNifFlags,
     ) where
-        F: FnMut(&'a Node, Entity),
+        F: FnMut(Key, &'a Node, Entity),
     {
         let mut entities = HashMap::new();
         let mut queue = Vec::new();
@@ -152,7 +152,7 @@ impl Instantiate for Handle<NifScene> {
             let entity = *entities.get(&key).unwrap();
             world.insert(entity, builder.build()).unwrap();
 
-            callback(node, entity);
+            callback(key, node, entity);
         }
 
         let root_children = self
@@ -214,6 +214,11 @@ impl Node {
         }
 
         builder
+    }
+
+    /// Whether this node contains any direct 3D components.
+    pub fn has_3d(&self) -> bool {
+        self.renderable.is_some() || self.collider.is_some() || !self.attachments.is_empty()
     }
 }
 
