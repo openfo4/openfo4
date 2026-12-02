@@ -2,7 +2,7 @@ use std::time::Duration;
 
 use glam::{Quat, Vec3};
 use openfo4_common::components::Transform;
-use openfo4_core::ecs::{CommandBuffer, Entity, World};
+use openfo4_core::ecs::{Entity, World};
 use openfo4_core::events::EventBus;
 
 use crate::animation::{AnimationClip, AnimationClipFlags, BlendMode};
@@ -19,14 +19,10 @@ pub fn drive_animations<T>(
 ) where
     T: AnimationProvider + Send + Sync + 'static,
 {
-    let mut commands = CommandBuffer::new();
-
     for (entity, mut skeleton, mut driver, set) in world
         .query::<(Entity, &mut SkeletonInstance, &mut AnimationDriver, &T)>()
         .iter()
     {
-        // let mut new_transforms = HashMap::new();
-
         let skeleton = &mut *skeleton;
         let driver = &mut *driver;
 
@@ -148,8 +144,8 @@ pub fn drive_animations<T>(
             })
             .collect::<Vec<_>>();
 
-        for (index, _) in &skeleton.bones {
-            if skeleton.culled.contains(index) {
+        for index in 0..skeleton.skeleton.bones().len() {
+            if skeleton.culled.contains(&index) {
                 continue;
             }
 
@@ -168,7 +164,7 @@ pub fn drive_animations<T>(
                 if !anim
                     .animation
                     .skeleton_bone_to_animation_bone
-                    .contains_key(index)
+                    .contains_key(&index)
                 {
                     continue;
                 }
@@ -178,7 +174,7 @@ pub fn drive_animations<T>(
                     continue;
                 }
 
-                weight_sum += anim.blend_factor.get(*index as u32);
+                weight_sum += anim.blend_factor.get(index as u32);
             }
 
             if weight_sum == 0.0 {
@@ -186,11 +182,11 @@ pub fn drive_animations<T>(
             }
 
             for anim in &active_anims {
-                let Some(track) = anim.animation.skeleton_bone_to_animation_bone.get(index) else {
+                let Some(track) = anim.animation.skeleton_bone_to_animation_bone.get(&index) else {
                     continue;
                 };
 
-                if anim.blend_factor.get(*index as u32).abs() == 0.0 {
+                if anim.blend_factor.get(index as u32).abs() == 0.0 {
                     continue;
                 }
 
@@ -200,7 +196,7 @@ pub fn drive_animations<T>(
 
                 anim_applied = true;
 
-                let weight = anim.blend_factor.get(*index as u32) / weight_sum;
+                let weight = anim.blend_factor.get(index as u32) / weight_sum;
                 debug_assert!(weight >= 0.0 && weight <= 1.0);
 
                 let transform_a = anim.animation.get(anim.a, *track as u32).unwrap();
@@ -233,7 +229,7 @@ pub fn drive_animations<T>(
                     continue;
                 }
 
-                let Some(track) = anim.animation.skeleton_bone_to_animation_bone.get(index) else {
+                let Some(track) = anim.animation.skeleton_bone_to_animation_bone.get(&index) else {
                     continue;
                 };
 
@@ -269,7 +265,7 @@ pub fn drive_animations<T>(
                 rotation = rotation.normalize();
 
                 skeleton.transforms.set_local(
-                    *index,
+                    index,
                     Transform {
                         translation,
                         rotation,
@@ -291,14 +287,7 @@ pub fn drive_animations<T>(
                 Modifier::InverseKinematics(_) => (),
             }
         }
-
-        for (bone, transform) in skeleton.transforms.drain_updated_local() {
-            let entity = *skeleton.bones.get(&bone).unwrap();
-            commands.insert_one(entity, transform);
-        }
     }
-
-    commands.run_on(world);
 }
 
 #[derive(Copy, Clone, Debug)]

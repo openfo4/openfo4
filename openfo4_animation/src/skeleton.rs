@@ -2,7 +2,6 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::range::Range;
 
 use openfo4_common::components::Transform;
-use openfo4_core::ecs::Entity;
 
 #[derive(Clone, Debug, Default)]
 pub struct Skeleton {
@@ -89,24 +88,19 @@ pub struct Bone {
 #[derive(Copy, Clone, Debug)]
 pub struct SkeletonMarker;
 
-#[derive(Copy, Clone, Debug)]
-pub struct BoneMarker;
-
 #[derive(Clone, Debug)]
 pub struct SkeletonInstance {
     pub skeleton: Skeleton,
-    pub bones: HashMap<usize, Entity>,
     pub culled: HashSet<usize>,
     pub transforms: BoneTransformHierarchy,
 }
 
 impl SkeletonInstance {
-    pub fn new(skeleton: Skeleton, bones: HashMap<usize, Entity>) -> Self {
+    pub fn new(skeleton: Skeleton) -> Self {
         let transforms = BoneTransformHierarchy::new(&skeleton);
 
         Self {
             skeleton,
-            bones,
             culled: HashSet::new(),
             transforms,
         }
@@ -128,7 +122,6 @@ pub struct BoneTransformHierarchy {
     parents: Box<[Option<usize>]>,
     local: Box<[Transform]>,
     global: Box<[Transform]>,
-    updated: Vec<usize>,
 }
 
 impl BoneTransformHierarchy {
@@ -183,7 +176,6 @@ impl BoneTransformHierarchy {
             parents: parents.into_boxed_slice(),
             local: local.into_boxed_slice(),
             global: global.into_boxed_slice(),
-            updated: Vec::new(),
         }
     }
 
@@ -198,12 +190,7 @@ impl BoneTransformHierarchy {
         self.global[start]
     }
 
-    pub(crate) fn set_local(&mut self, bone: usize, transform: Transform) {
-        self.set_local_untracked(bone, transform);
-        self.updated.push(bone);
-    }
-
-    pub fn set_local_untracked(&mut self, bone: usize, transform: Transform) {
+    pub fn set_local(&mut self, bone: usize, transform: Transform) {
         let Range { start, end } = *self.bones.get(bone).unwrap();
         self.local[start] = transform;
 
@@ -216,15 +203,6 @@ impl BoneTransformHierarchy {
             let parent = self.parents[index].unwrap();
             self.global[index] = self.global[parent] * self.local[index];
         }
-    }
-
-    pub(crate) fn drain_updated_local(&mut self) -> impl Iterator<Item = (usize, Transform)> {
-        self.updated.drain(..).map(|index| {
-            let Range { start, end: _ } = *self.bones.get(index).unwrap();
-            let transform = self.local[start];
-
-            (index, transform)
-        })
     }
 }
 

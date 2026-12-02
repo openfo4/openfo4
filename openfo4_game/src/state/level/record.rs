@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use glam::{EulerRot, Quat, Vec3};
 use hashbrown::HashSet;
-use openfo4_animation::skeleton::{BoneMarker, SkeletonInstance};
+use openfo4_animation::skeleton::SkeletonInstance;
 use openfo4_asset::Handle;
 use openfo4_common::components::{Color, PointLight, Transform};
 use openfo4_core::Frozen;
@@ -26,6 +26,7 @@ use crate::components::{
 use crate::render::RenderObject;
 use crate::state::actor::ActorData;
 use crate::state::actor::scene::ActorScene;
+use crate::state::animation::SkeletonAnchors;
 use crate::state::esp::GlobalRecord;
 use crate::state::hardcoded::PUNCTUAL_LIGHT_INTENSITY_FACTOR;
 use crate::state::level::data_ext::RecordDataExt;
@@ -133,46 +134,44 @@ impl SpawnEntity {
             // To make sure we skin these correctly we need to attach a skeleton
             // to the entity and "equip" the scene in the same way we do with actors.
 
-            let mut flags = LoadNifFlags::all();
-            if scene.skeleton.is_some() {
-                flags.remove(LoadNifFlags::RENDER_OBJECTS);
-            }
-
-            let mut bones = HashMap::new();
-            scene.instantiate_with_feedback(
-                |node, entity| {
-                    if let Some(bone) = node.bone {
-                        bones.insert(bone, entity);
-                    }
-                },
-                transform.into(),
-                world,
-                entity,
-                flags,
-            );
-
             if let Some(skeleton) = &scene.skeleton {
-                for entity in bones.values() {
-                    world.insert_one(*entity, BoneMarker).unwrap();
-                }
-
-                let mut skeleton = SkeletonInstance::new(skeleton.clone(), bones);
+                let mut skeleton = SkeletonInstance::new(skeleton.clone());
+                let mut anchors = SkeletonAnchors::default();
 
                 if let Some(transforms) = initial_ragdoll_bone_transforms {
-                    for (bone, entity) in &skeleton.bones {
-                        let Some(transform) = transforms.get(bone).copied() else {
-                            continue;
-                        };
-
-                        skeleton.transforms.set_local_untracked(*bone, transform);
-                        world.insert_one(*entity, transform).unwrap();
+                    for (bone, transform) in transforms {
+                        skeleton.transforms.set_local(bone, transform);
                     }
                 }
 
                 let mut equipment = Equipment::default();
-                equip_item(entity, &scene, &skeleton, world, &mut equipment, None);
+                equip_item(
+                    entity,
+                    &scene,
+                    &skeleton,
+                    &mut anchors,
+                    world,
+                    &mut equipment,
+                    None,
+                    LoadNifFlags::GRAPHICS | LoadNifFlags::COLLIDERS,
+                );
 
-                world.insert(entity, (skeleton, equipment)).unwrap();
+                world
+                    .insert(entity, (skeleton, equipment, anchors))
+                    .unwrap();
+            } else {
+                let mut bones = HashMap::new();
+                scene.instantiate_with_feedback(
+                    |_, node, entity| {
+                        if let Some(bone) = node.bone {
+                            bones.insert(bone, entity);
+                        }
+                    },
+                    transform.into(),
+                    world,
+                    entity,
+                    LoadNifFlags::all(),
+                );
             }
         }
 

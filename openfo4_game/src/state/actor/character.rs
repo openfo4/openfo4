@@ -208,36 +208,34 @@ pub struct ActorCharacter {
 
 impl ActorCharacter {
     pub fn instantiate(&self, root: Entity, world: &mut World) {
-        let skeleton = self.skeleton.instantiate(root, world);
+        let (skeleton, anchors) = self.skeleton.instantiate(root, world);
 
         let body_parts = self.build_body_parts(root);
 
-        for (bone_index, bone_entity) in &skeleton.bones {
+        for bone in skeleton.skeleton.bones() {
+            let Some(body_part) = body_parts.get(&bone.index) else {
+                continue;
+            };
+
+            let Some(anchor) = anchors.0.values().find(|b| b.bone == bone.index) else {
+                continue;
+            };
+
             // A bone tagged body part must include all recursive
             // children since colliders may be children.
             // We skip children entities that are other bones.
-            if let Some(body_part) = body_parts.get(&bone_index) {
-                let mut queue = VecDeque::from(vec![*bone_entity]);
+            let mut queue = VecDeque::from(vec![anchor.entity]);
 
-                while let Some(entity) = queue.pop_front() {
-                    world.insert_one(entity, *body_part).unwrap();
+            while let Some(entity) = queue.pop_front() {
+                world.insert_one(entity, *body_part).unwrap();
 
-                    let Ok(children) = world.get::<&Children>(entity) else {
-                        continue;
-                    };
-
-                    for children in &children.0 {
-                        if skeleton.bones.values().any(|e| e == children) {
-                            continue;
-                        }
-
-                        queue.push_back(*children);
-                    }
+                if let Ok(children) = world.get::<&Children>(entity) {
+                    queue.extend(&children.0);
                 }
             }
         }
 
-        world.insert_one(root, skeleton).unwrap();
+        world.insert(root, (skeleton, anchors)).unwrap();
     }
 
     /// Returns the body parts for each bone.
