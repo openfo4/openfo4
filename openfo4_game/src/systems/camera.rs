@@ -1,6 +1,7 @@
 use glam::{Quat, Vec3};
 use openfo4_animation::skeleton::SkeletonInstance;
 use openfo4_common::components::{GlobalTransform, Transform};
+use openfo4_core::WorldExt;
 use openfo4_core::ecs::{CommandBuffer, Entity, World};
 
 // Distances in CK units.
@@ -9,6 +10,7 @@ const CAMERA_DISTANCE_MAX: f32 = 400.0;
 
 use crate::assets::nif::NIF_TO_METERS;
 use crate::components::{Camera, WorldSpace};
+use crate::state::animation::{SkeletonAnchor, SkeletonAnchors};
 use crate::state::inputs::ActorInputEvent;
 
 #[derive(Copy, Clone, Debug)]
@@ -29,7 +31,10 @@ pub enum CameraMode {
 }
 
 pub fn attach_camera(world: &mut World, entity: Entity) {
+    let camera_entity = world.reserve_entity();
+
     let skeleton = world.get::<&SkeletonInstance>(entity).unwrap();
+    let mut anchors = world.get::<&mut SkeletonAnchors>(entity).unwrap();
 
     let bone_index = skeleton
         .skeleton
@@ -40,16 +45,26 @@ pub fn attach_camera(world: &mut World, entity: Entity) {
 
     let transform = skeleton.skeleton.bind_pose(bone_index).unwrap();
 
-    let camera_entity = skeleton.bones[&bone_index];
+    anchors.0.insert(SkeletonAnchor {
+        bone: bone_index,
+        entity: camera_entity,
+    });
+
     drop(skeleton);
+    drop(anchors);
+
+    world.add_children(entity, camera_entity);
 
     world
-        .insert_one(
+        .insert(
             entity,
-            CameraOffset {
-                rotation: Quat::IDENTITY,
-                entity: camera_entity,
-            },
+            (
+                Transform::IDENTITY,
+                CameraOffset {
+                    rotation: Quat::IDENTITY,
+                    entity: camera_entity,
+                },
+            ),
         )
         .unwrap();
     world.insert_one(entity, PlayerControlled).unwrap();

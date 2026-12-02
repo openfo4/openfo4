@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use hashbrown::HashMap;
 use openfo4_asset::{Asset, AssetLoader, Handle};
-use openfo4_common::collections::hierarchy::Hierarchy;
+use openfo4_common::collections::hierarchy::{Hierarchy, Key};
 use openfo4_common::components::Transform;
 use openfo4_core::ecs::{Entity, EntityBuilder, World};
 use openfo4_core::hierarchy::Children;
@@ -33,7 +33,7 @@ impl Instantiate for Handle<GltfScene> {
         root: Entity,
         _flags: super::nif::LoadNifFlags,
     ) where
-        F: FnMut(&'a Node, Entity),
+        F: FnMut(Key, &'a Node, Entity),
     {
         let mut entities = HashMap::new();
 
@@ -58,7 +58,7 @@ impl Instantiate for Handle<GltfScene> {
             }
 
             world.insert(entity, builder.build()).unwrap();
-            callback(node, entity);
+            callback(key, node, entity);
         }
 
         let root_children = self

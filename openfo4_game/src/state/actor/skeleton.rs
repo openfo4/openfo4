@@ -1,22 +1,19 @@
 use std::collections::{HashMap, VecDeque};
 
-use openfo4_animation::skeleton::{Bone, BoneMarker, Skeleton, SkeletonInstance};
+use openfo4_animation::skeleton::{Bone, Skeleton, SkeletonInstance};
 use openfo4_asset::{AssetLoader, Handle};
 use openfo4_common::collections::hierarchy;
 use openfo4_common::collections::vec_map::VecMap;
 use openfo4_common::components::Transform;
-use openfo4_core::WorldExt;
 use openfo4_core::ecs::{Entity, World};
-use openfo4_core::hierarchy::Children;
 use openfo4_core::path::DataPath;
 use openfo4_hkx::skeleton::SkeletonMapperData;
 use openfo4_hkx::{HkObject, HkxFile};
-use openfo4_physics::components::Collider;
 
 use crate::assets::data_file::DataFile;
-use crate::assets::nif::{Instantiate, LoadNifFlags, NifKey, NifScene};
-
-const NODE_CHARACTER_BUMPER: &str = "CharacterBumper";
+use crate::assets::nif::{LoadNifFlags, NifKey, NifScene};
+use crate::state::animation::SkeletonAnchors;
+use crate::systems::equipment::{Equipment, equip_item};
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub struct SkeletonConfig<'a> {
@@ -125,74 +122,44 @@ impl ActorSkeleton {
         }
     }
 
-    pub fn instantiate(&self, root: Entity, world: &mut World) -> SkeletonInstance {
+    pub fn instantiate(
+        &self,
+        root: Entity,
+        world: &mut World,
+    ) -> (SkeletonInstance, SkeletonAnchors) {
         self.instantiate_skeleton(root, world)
     }
 
-    fn instantiate_skeleton(&self, root: Entity, world: &mut World) -> SkeletonInstance {
-        let mut nodes = HashMap::new();
-        let mut character_bumper = None;
-        self.scene.instantiate_with_feedback(
-            |node, entity| {
-                nodes.insert(node.name.to_lowercase(), entity);
+    fn instantiate_skeleton(
+        &self,
+        root: Entity,
+        world: &mut World,
+    ) -> (SkeletonInstance, SkeletonAnchors) {
+        let mut bones_by_name = HashMap::new();
+        for bone in self.skeleton.bones() {
+            bones_by_name.insert(bone.name.to_lowercase(), bone.index);
+        }
 
-                // The "CharacterBumper" node is present on some actor skeletons and contains
-                // a `bnkNPCollisionObject` node with a collider that only collides with other
-                // actors and pushes them away.
-                if node.name.eq_ignore_ascii_case(NODE_CHARACTER_BUMPER) {
-                    character_bumper = Some(entity);
-                }
-            },
-            Transform::IDENTITY,
-            world,
+        // Re-root all entities directly to the root actor.
+        let skeleton = SkeletonInstance::new(self.skeleton.clone());
+        let mut anchors = SkeletonAnchors::default();
+
+        // Dropping the equipment here means we cannot ever despawn the scene
+        // without dropping the entity, but thats ok, we never want to do it
+        // anyways.
+        let mut equipment = Equipment::default();
+        equip_item(
             root,
-            LoadNifFlags::all(),
+            &self.scene,
+            &skeleton,
+            &mut anchors,
+            world,
+            &mut equipment,
+            None,
+            LoadNifFlags::GRAPHICS | LoadNifFlags::COLLIDERS,
         );
 
-        let mut ready_bones = Vec::new();
-        for bone in self.skeleton.bones() {
-            if nodes.contains_key(&bone.name.to_lowercase()) {
-                ready_bones.push(bone);
-            }
-        }
-
-        let mut bones = HashMap::new();
-
-        while let Some(bone) = ready_bones.pop() {
-            let entity = *nodes.get(&bone.name.to_lowercase()).unwrap();
-            bones.insert(bone.index, entity);
-
-            // Both transforms SHOULD be the same, however if they do
-            // not we will choose the one from the hkx skeleton.
-            world.insert(entity, (BoneMarker, bone.transform)).unwrap();
-
-            for index in &bone.children {
-                let child_bone = &self.skeleton.bones()[*index];
-                if nodes.contains_key(&child_bone.name.to_lowercase()) {
-                    continue;
-                }
-
-                let child_entity = world.reserve_entity();
-                world.add_children(entity, child_entity);
-                nodes.insert(child_bone.name.to_lowercase(), child_entity);
-                ready_bones.push(child_bone);
-            }
-        }
-
-        // FIXME: We will always just hide the bumper collider for now.
-        // In the future we should allow dynamically enabling/disabling it.
-        if let Some(entity) = character_bumper {
-            let mut queue = vec![entity];
-            while let Some(entity) = queue.pop() {
-                world.remove_one::<Collider>(entity).ok();
-
-                if let Ok(children) = world.get::<&Children>(entity) {
-                    queue.extend(&children.0);
-                }
-            }
-        }
-
-        SkeletonInstance::new(self.skeleton.clone(), bones)
+        (SkeletonInstance::new(self.skeleton.clone()), anchors)
     }
 }
 
@@ -263,6 +230,9 @@ fn merge_skeletons(nif: &NifScene, mut bones_out: Vec<Bone>) -> Skeleton {
         let node = nif.nodes.get(key).unwrap();
 
         let name = node.name.to_lowercase();
+        if name.is_empty() {
+            continue;
+        }
 
         let index = match bones_out.iter().find(|b| b.name == name) {
             Some(bone) => bone.index,

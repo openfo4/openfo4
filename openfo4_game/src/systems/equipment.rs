@@ -11,6 +11,9 @@ use slab::Slab;
 use crate::assets::nif::{LoadNifFlags, NifScene};
 use crate::components::RootParent;
 use crate::state::actor::character::SkinInstance;
+use crate::state::animation::{AnchorId, SkeletonAnchor, SkeletonAnchors};
+
+const NODE_CHARACTER_BUMPER: &str = "CharacterBumper";
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub struct EquipmentKey(usize);
@@ -52,6 +55,7 @@ pub struct EquippedItem {
     entities: Vec<Entity>,
     attachments: HashMap<String, AttachmentPoint>,
     skins: Vec<SkinInstance>,
+    anchors: Vec<AnchorId>,
 }
 
 impl EquippedItem {
@@ -77,19 +81,71 @@ pub fn equip_item(
     actor_root: Entity,
     scene: &NifScene,
     skeleton: &SkeletonInstance,
+    anchors: &mut SkeletonAnchors,
     world: &mut World,
     equipment: &mut Equipment,
     parent: Option<EquipmentKey>,
+    flags: LoadNifFlags,
 ) -> EquipmentKey {
     let mut skins = Vec::new();
     let mut entities = Vec::new();
     let mut attachments = HashMap::new();
     let mut attachment_parents = Vec::new();
+    let mut new_anchors = Vec::new();
 
     let mut skip_nodes = HashSet::new();
 
+    // Cull all nodes that are unimportant to the 3D representation
+    // of the scene.
+    // For skipped meshes this includes almost all nodes and
+    // reduces the cost of maintaining the scene once spawned.
+    let mut queue = scene
+        .nodes
+        .iter_topo_sorted()
+        .map(|(key, _)| key)
+        .collect::<Vec<_>>();
+    queue.reverse();
+    'next: for key in queue {
+        let node = scene.nodes.get(key).unwrap();
+
+        if node.has_3d() {
+            continue;
+        }
+
+        // We can only cull a node if all children are also culled.
+        // We have already visited all children before the parent node
+        // itself.
+        if let Some(children) = scene.nodes.children(key) {
+            for (child, _) in children {
+                if !skip_nodes.contains(&child) {
+                    continue 'next;
+                }
+            }
+        }
+
+        skip_nodes.insert(key);
+    }
+
+    let skip_character_bumper = flags.contains(LoadNifFlags::COLLIDERS);
+
     for (key, node) in scene.nodes.iter_topo_sorted() {
         if skip_nodes.contains(&key) {
+            continue;
+        }
+
+        if node.name.eq_ignore_ascii_case(NODE_CHARACTER_BUMPER) && skip_character_bumper {
+            // Skip all recursive children.
+            let mut queue = vec![key];
+            while let Some(key) = queue.pop() {
+                skip_nodes.insert(key);
+
+                if let Some(children) = scene.nodes.children(key) {
+                    for (child, _) in children {
+                        queue.push(child);
+                    }
+                }
+            }
+
             continue;
         }
 
@@ -142,8 +198,16 @@ pub fn equip_item(
                     .find(|b| b.name.to_lowercase() == node.attaches.to_lowercase())
                 {
                     Some(bone) => {
-                        let bone_entity = *skeleton.bones.get(&bone.index).unwrap();
-                        bone_entity
+                        let entity = world.spawn((Transform::IDENTITY,));
+
+                        let id = anchors.0.insert(SkeletonAnchor {
+                            bone: bone.index,
+                            entity,
+                        });
+                        world.add_children(actor_root, entity);
+                        new_anchors.push(id);
+
+                        entity
                     }
                     None => {
                         if let (Some(attaches), Some(parent_key)) = (&scene.attaches, parent) {
@@ -180,7 +244,7 @@ pub fn equip_item(
 
                 while let Some((parent, key)) = queue.pop_front() {
                     let node = scene.nodes.get(key).unwrap();
-                    let entity = world.spawn(node.build(LoadNifFlags::GRAPHICS).build());
+                    let entity = world.spawn(node.build(flags).build());
 
                     for attachment in &node.attachments {
                         attachments.insert(
@@ -231,6 +295,7 @@ pub fn equip_item(
         entities,
         attachments,
         skins,
+        anchors: new_anchors,
     });
 
     for (parent, name) in attachment_parents {
@@ -246,6 +311,9 @@ pub fn unequip_item(actor_root: Entity, mut keys: Vec<EquipmentKey>, world: &mut
     let Ok(mut equipment) = world.get::<&mut Equipment>(actor_root) else {
         return;
     };
+    let Ok(mut anchors) = world.get::<&mut SkeletonAnchors>(actor_root) else {
+        return;
+    };
 
     let mut removed_entities = HashSet::<Entity>::new();
 
@@ -255,6 +323,11 @@ pub fn unequip_item(actor_root: Entity, mut keys: Vec<EquipmentKey>, world: &mut
         };
 
         removed_entities.extend(&item.entities);
+
+        for anchor in item.anchors {
+            let anchor = anchors.0.remove(anchor).unwrap();
+            removed_entities.insert(anchor.entity);
+        }
 
         for attachment in item.attachments.values() {
             debug_assert!(removed_entities.contains(&attachment.entity));
@@ -275,6 +348,7 @@ pub fn unequip_item(actor_root: Entity, mut keys: Vec<EquipmentKey>, world: &mut
     }
 
     drop(equipment);
+    drop(anchors);
 
     // Despawn all removed entities.
     // Note that this will include all recursive children, so
