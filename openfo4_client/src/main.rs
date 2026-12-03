@@ -57,6 +57,7 @@ use render::physics_debug::{
 
 use crate::input::EventMode;
 use crate::input::KeyMap;
+use crate::render::physics_debug::draw_physics_engine_objects;
 use crate::render::physics_debug::{
     draw_doors, draw_hitscan_markers, draw_light_markers, draw_navmesh,
     draw_planned_ai_agent_paths, draw_trigger_boxes,
@@ -380,6 +381,10 @@ impl openfo4_window::App for App {
 
         if self.ui_state.debug.draw_planned_ai_agent_paths {
             draw_planned_ai_agent_paths(&self.game.world, &self.game.ai, &self.state.gizmos);
+        }
+
+        if self.ui_state.debug.draw_physics_objects {
+            draw_physics_engine_objects(&mut self.game, &self.state.gizmos);
         }
 
         self.ui_renderer.barrier();
