@@ -168,7 +168,10 @@ where
         if self.changed {
             let id = TypeId::of::<T>();
             let map = self.events.changed.get(&id).unwrap();
-            map.try_write().expect("Cannot create mutable reference to component while lifecycle event iterator exists").insert(self.entity);
+            // This might block if `RefMut`s are dropped by multiple
+            // threads at the same time, but HashSet insertion is generally
+            // cheap enough that we can allow it.
+            map.write().insert(self.entity);
         }
     }
 }

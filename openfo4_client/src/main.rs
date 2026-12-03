@@ -23,6 +23,7 @@ use openfo4_esp::EspFile;
 use openfo4_esp::FormId;
 use openfo4_esp::bstr::BString;
 use openfo4_esp::bstr::ByteVec;
+use openfo4_game::TaskPoolSet;
 use openfo4_game::cell::CellId;
 use openfo4_game::components::NiTransform;
 use openfo4_game::components::WorldSpace;
@@ -45,7 +46,6 @@ use openfo4_io::fs::File;
 use openfo4_render::RenderTarget;
 use openfo4_render::Renderer;
 use openfo4_render::RendererConfig;
-use openfo4_tasks::TaskPool;
 use openfo4_ui_render::UiRenderer;
 use openfo4_window::events::WindowEvent;
 use openfo4_window::windows::WindowBuilder;
@@ -102,8 +102,10 @@ fn main() -> ExitCode {
 
     let data_dirs = args.data.unwrap_or_else(|| vec![PathBuf::from(".")]);
 
-    let num_threads = std::thread::available_parallelism().unwrap_or(NonZeroUsize::MIN);
-    let pool = Arc::new(TaskPool::new(num_threads.get()));
+    let num_threads = std::thread::available_parallelism()
+        .unwrap_or(NonZeroUsize::MIN)
+        .get();
+    let pool = TaskPoolSet::new_with_threads((num_threads / 2).max(1), (num_threads / 2).max(1));
 
     let Ok(mut wm) = WindowManager::new().inspect_err(|err| {
         tracing::error!("failed to create window manager: {}", err);
@@ -155,7 +157,7 @@ fn main() -> ExitCode {
 
 async fn create_game(
     shared: Arc<SharedState>,
-    pool: Arc<TaskPool>,
+    pool: TaskPoolSet,
     data_dirs: &[PathBuf],
     config: Config,
 ) -> GameState {
