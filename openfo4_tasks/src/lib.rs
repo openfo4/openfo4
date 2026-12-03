@@ -3,9 +3,12 @@ extern crate alloc;
 pub mod park;
 
 mod loom;
+mod scoped;
 mod task;
 mod task_queue;
 mod waker;
+
+pub use scoped::Scope;
 
 use std::future::Future;
 use std::mem::ManuallyDrop;
