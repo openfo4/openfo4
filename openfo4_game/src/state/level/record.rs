@@ -15,7 +15,7 @@ use openfo4_core::record::RecordId;
 use openfo4_core::transform::ConvertCoordinateSystem;
 use openfo4_esp::records::{DoorFlags, LightDataFlags, LockLevel, PositionRotation};
 use openfo4_esp::{RecordData, RecordHeaderFlags, RecordKind};
-use openfo4_physics::components::{Collider, RigidBody};
+use openfo4_physics::components::{Collider, RigidBody, collect_collider_children};
 
 use crate::assets::nif::{Instantiate, LoadNifFlags, NIF_TO_METERS, NifKey, NifScene};
 use crate::components::{
@@ -292,6 +292,10 @@ impl SpawnEntity {
 
         if let Some(terrain) = terrain {
             terrain_manager.insert(terrain);
+        }
+
+        if let Ok(mut body) = world.get::<&mut RigidBody>(entity) {
+            body.colliders = collect_collider_children(entity, world);
         }
 
         entity

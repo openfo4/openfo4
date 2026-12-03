@@ -82,7 +82,7 @@ pub struct GameState {
     pub world: World,
     shared: Arc<SharedState>,
     level: Level,
-    physics: PhysicsPipeline,
+    pub physics: PhysicsPipeline,
     anim_event: Option<&'static str>,
     asset_loader: AssetLoader,
     pub event_bus: EventBus,

@@ -1,13 +1,21 @@
+use std::collections::VecDeque;
+
 use glam::Vec3;
 use openfo4_common::components::Axis;
+use openfo4_core::ecs::{Entity, Satisfies, World};
+use openfo4_core::hierarchy::Children;
 use rapier3d::geometry::InteractionTestMode;
 use rapier3d::prelude::{Group, InteractionGroups};
 
-#[derive(Copy, Clone, Debug)]
+#[derive(Clone, Debug)]
 pub struct RigidBody {
     pub kind: RigidBodyKind,
     pub linvel: Vec3,
     pub angvel: Vec3,
+    /// A list of colliders attached to this rigid body.
+    ///
+    /// All entities must have a [`Collider`] and [`GlobalTransform`] component.
+    pub colliders: Vec<Entity>,
 }
 
 impl RigidBody {
@@ -15,12 +23,14 @@ impl RigidBody {
         kind: RigidBodyKind::Fixed,
         linvel: Vec3::ZERO,
         angvel: Vec3::ZERO,
+        colliders: Vec::new(),
     };
 
     pub const DYNAMIC: Self = Self {
         kind: RigidBodyKind::Dynamic,
         linvel: Vec3::ZERO,
         angvel: Vec3::ZERO,
+        colliders: Vec::new(),
     };
 }
 
@@ -124,4 +134,58 @@ impl TriMesh {
     pub fn is_convex(&self) -> bool {
         self.convex
     }
+}
+
+/// Recursively finds all entities with a [`Collider`] that have no [`RigidBody`].
+///
+/// The root entity is ignored for the [`RigidBody`] check.
+pub fn collect_collider_children(root: Entity, world: &World) -> Vec<Entity> {
+    let mut entities = Vec::new();
+    let mut queue = VecDeque::new();
+
+    let view = world.view::<(
+        Satisfies<&RigidBody>,
+        Satisfies<&Collider>,
+        Option<&Children>,
+    )>();
+
+    let Some((_, is_collider, children)) = view.get(root) else {
+        return entities;
+    };
+
+    // The root entity can also be a collider.
+    if is_collider {
+        entities.push(root);
+    }
+
+    if let Some(children) = children {
+        for &child in &children.0 {
+            queue.push_back(child);
+        }
+    }
+
+    while let Some(entity) = queue.pop_front() {
+        let Some((is_rigid_body, is_collider, children)) = view.get(entity) else {
+            continue;
+        };
+
+        // If the child itself is a rigid body it should
+        // not be considered a child of this rigid body
+        // anymore and be detached.
+        if is_rigid_body {
+            continue;
+        }
+
+        if is_collider {
+            entities.push(entity);
+        }
+
+        if let Some(children) = children {
+            for &child in &children.0 {
+                queue.push_back(child);
+            }
+        }
+    }
+
+    entities
 }

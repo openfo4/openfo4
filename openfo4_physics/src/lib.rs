@@ -5,17 +5,15 @@ pub mod debug;
 mod rapier_controller;
 
 use std::cell::Cell;
-use std::collections::VecDeque;
 
 use components::{ColliderShape, RigidBody, RigidBodyKind};
 use glam::Vec3;
-use hashbrown::HashMap;
+use hashbrown::{HashMap, HashSet};
 use openfo4_common::collections::bimap::BiMap;
 use openfo4_common::components::{Axis, GlobalTransform, Transform};
 use openfo4_common::math::Ray;
 use openfo4_core::Frozen;
-use openfo4_core::ecs::{Entity, Satisfies, ViewBorrow, World};
-use openfo4_core::hierarchy::Children;
+use openfo4_core::ecs::{Entity, Satisfies, World};
 use openfo4_gizmos::Gizmos;
 use openfo4_tracing::trace_span;
 use rapier3d::math::Pose;
@@ -121,74 +119,41 @@ impl PhysicsPipeline {
 
     #[instrument(name = "PhysicsPipeline::update_rigid_bodies", skip_all)]
     fn update_rigid_bodies(&mut self, world: &World) {
-        let mut despawned_bodies = self.body_handles.clone();
-
-        let view = world.view::<(
+        let bodies = world.view::<(&RigidBody, &GlobalTransform, Option<&Frozen>)>();
+        let colliders = world.view::<(&Collider, &GlobalTransform)>();
+        let transforms = world.view::<(
+            &GlobalTransform,
             Satisfies<&RigidBody>,
             Satisfies<&Collider>,
-            &Transform,
-            Option<&Children>,
         )>();
 
-        for (entity, global_transform, rigid_body, frozen) in world
-            .query::<(Entity, &GlobalTransform, &RigidBody, Option<&Frozen>)>()
-            .iter()
+        let mut spawn_bodies = HashSet::new();
+        let mut despawn_bodies = HashSet::new();
+
+        for entity in world
+            .component_added::<RigidBody>()
+            .chain(world.component_added::<GlobalTransform>())
+            .chain(world.component_changed::<RigidBody>())
+            .chain(world.component_added::<Frozen>())
+            .chain(world.component_changed::<Frozen>())
+            .chain(world.component_removed::<Frozen>())
         {
-            if frozen.is_some_and(|v| v.physics) {
-                continue;
+            if let Some((_, _, frozen)) = bodies.get(entity)
+                && frozen.is_none_or(|frozen| !frozen.physics)
+            {
+                despawn_bodies.insert(entity);
+                spawn_bodies.insert(entity);
+            } else if self.body_handles.contains_left(&entity) {
+                despawn_bodies.insert(entity);
             }
-
-            let translation = global_transform.0.translation;
-            let rotation = global_transform.0.rotation;
-
-            let kind = match rigid_body.kind {
-                RigidBodyKind::Fixed => RigidBodyType::Fixed,
-                RigidBodyKind::Dynamic => RigidBodyType::Dynamic,
-            };
-            let linvel = rigid_body.linvel;
-            let angvel = rigid_body.angvel;
-
-            if !self.body_handles.contains_left(&entity) {
-                let builder = RigidBodyBuilder::new(kind);
-                let handle = self.bodies.insert(builder);
-                self.body_handles.insert(entity, handle);
-            }
-
-            let handle = self.body_handles.get_left(&entity).unwrap();
-            let body = self.bodies.get_mut(*handle).unwrap();
-
-            body.set_translation(translation, true);
-            body.set_rotation(rotation, true);
-            body.set_linvel(linvel, true);
-            body.set_angvel(angvel, true);
-            body.set_body_type(kind, true);
-
-            let children = collect_collider_children(entity, &view);
-            match self.rigid_bodies.get_mut(&entity) {
-                Some(body) => {
-                    if body.colliders != children {
-                        body.colliders = children;
-                        body.has_updated.set(true);
-                    }
-                }
-                None => {
-                    self.rigid_bodies.insert(
-                        entity,
-                        RigidBodyState {
-                            handle: *handle,
-                            has_updated: Cell::new(true),
-                            colliders: children,
-                        },
-                    );
-                }
-            }
-
-            despawned_bodies.remove_left(&entity);
         }
 
-        for (entity, handle) in despawned_bodies {
-            self.rigid_bodies.remove(&entity);
-            self.body_handles.remove_left(&entity);
+        for entity in despawn_bodies {
+            let Some(handle) = self.body_handles.remove_left(&entity) else {
+                continue;
+            };
+
+            let state = self.rigid_bodies.remove(&entity).unwrap();
             self.bodies.remove(
                 handle,
                 &mut self.islands,
@@ -199,19 +164,102 @@ impl PhysicsPipeline {
                 // stage that updates all entities with colliders.
                 false,
             );
+
+            for (collider, _) in &state.colliders {
+                let handle = self.collider_handles.remove(collider).unwrap();
+                self.colliders
+                    .remove(handle.handle, &mut self.islands, &mut self.bodies, false);
+            }
+        }
+
+        for entity in spawn_bodies {
+            let Some((rigid_body, transform, _)) = bodies.get(entity) else {
+                continue;
+            };
+
+            debug_assert!(!self.body_handles.contains_left(&entity));
+
+            let kind = match rigid_body.kind {
+                RigidBodyKind::Fixed => RigidBodyType::Fixed,
+                RigidBodyKind::Dynamic => RigidBodyType::Dynamic,
+            };
+            let linvel = rigid_body.linvel;
+            let angvel = rigid_body.angvel;
+
+            let builder = RigidBodyBuilder::new(kind)
+                .pose(Pose {
+                    rotation: transform.0.rotation,
+                    translation: transform.0.translation,
+                    padding: 0,
+                })
+                .linvel(linvel)
+                .angvel(angvel);
+
+            let handle = self.bodies.insert(builder);
+            self.body_handles.insert(entity, handle);
+
+            let mut c = HashMap::new();
+            for collider in &*rigid_body.colliders {
+                let Some((_, collider_transform)) = colliders.get(*collider) else {
+                    continue;
+                };
+
+                let transform_rel_to_parent = Transform::from_matrix(
+                    transform.0.compute_matrix().inverse() * collider_transform.0.compute_matrix(),
+                );
+
+                c.insert(*collider, transform_rel_to_parent);
+            }
+
+            self.rigid_bodies.insert(
+                entity,
+                RigidBodyState {
+                    handle,
+                    has_updated: Cell::new(true),
+                    colliders: c,
+                },
+            );
+        }
+
+        for entity in world.component_changed::<GlobalTransform>() {
+            let Some((transform, _, _)) = transforms.get(entity) else {
+                continue;
+            };
+
+            if let Some(body) = self.rigid_bodies.get(&entity) {
+                let body = self.bodies.get_mut(body.handle).unwrap();
+                body.set_translation(transform.0.translation, true);
+                body.set_rotation(transform.0.rotation, true);
+            }
+
+            if let Some(collider) = self.collider_handles.get(&entity) {
+                let parent = world.get::<&GlobalTransform>(collider.body).unwrap();
+                let transform_rel_to_parent = Transform::from_matrix(
+                    parent.0.compute_matrix().inverse() * transform.0.compute_matrix(),
+                );
+
+                let parent = self.rigid_bodies.get_mut(&collider.body).unwrap();
+                if let Some(cur) = parent.colliders.get_mut(&entity) {
+                    if *cur != transform_rel_to_parent {
+                        *cur = transform_rel_to_parent;
+                        parent.has_updated.set(true);
+                    }
+                }
+            }
+        }
+
+        for entity in world.component_changed::<Collider>() {
+            if let Some(collider) = self.collider_handles.get(&entity) {
+                let parent = self.rigid_bodies.get_mut(&collider.body).unwrap();
+                parent.has_updated.set(true);
+            }
         }
     }
 
     fn update_colliders(&mut self, world: &World) {
         let _span = trace_span!("PhysicsPipeline::update_colliders").entered();
 
-        let mut despawned_colliders = self.collider_handles.clone();
-
-        for body in self.rigid_bodies.values() {
-            for entity in body.colliders.keys() {
-                despawned_colliders.remove(entity);
-            }
-
+        for (body_entity, body) in &self.rigid_bodies {
             if !body.has_updated.replace(false) {
                 continue;
             }
@@ -234,6 +282,7 @@ impl PhysicsPipeline {
                         handle,
                         scale: transform.scale,
                         layer: collider.layer,
+                        body: *body_entity,
                     }
                 });
 
@@ -276,13 +325,6 @@ impl PhysicsPipeline {
                     padding: 0,
                 });
             }
-        }
-
-        for (entity, collider) in despawned_colliders {
-            self.collider_handles.remove(&entity);
-            self.collider_handle_entities.remove(&collider.handle);
-            self.colliders
-                .remove(collider.handle, &mut self.islands, &mut self.bodies, true);
         }
     }
 
@@ -409,71 +451,7 @@ struct SpawnedCollider {
     handle: ColliderHandle,
     scale: Vec3,
     layer: CollisionLayer,
-}
-
-/// Collects and returns all entities with collider components that are children of `entity`.
-/// (This also includes `entity` itself).
-///
-/// The [`Transform`] value of an entity is the local offset from the root `entity`.
-///
-/// The branch is interrupted if an entity contains no transform, or if it contains a rigid body
-/// component, signaling the start of a new rigid body.
-fn collect_collider_children(
-    root: Entity,
-    view: &ViewBorrow<
-        '_,
-        (
-            Satisfies<&RigidBody>,
-            Satisfies<&Collider>,
-            &Transform,
-            Option<&Children>,
-        ),
-    >,
-) -> HashMap<Entity, Transform> {
-    let mut entities = HashMap::new();
-    let mut queue = VecDeque::new();
-
-    let Some((_, is_collider, _, children)) = view.get(root) else {
-        return entities;
-    };
-
-    // The root entity can also be a collider.
-    if is_collider {
-        entities.insert(root, Transform::IDENTITY);
-    }
-
-    if let Some(children) = children {
-        for &child in &children.0 {
-            queue.push_back((child, Transform::IDENTITY));
-        }
-    }
-
-    while let Some((entity, parent_transform)) = queue.pop_front() {
-        let Some((is_rigid_body, is_collider, transform, children)) = view.get(entity) else {
-            continue;
-        };
-
-        // If the child itself is a rigid body it should
-        // not be considered a child of this rigid body
-        // anymore and be detached.
-        if is_rigid_body {
-            continue;
-        }
-
-        let local_transform = parent_transform * *transform;
-
-        if is_collider {
-            entities.insert(entity, local_transform);
-        }
-
-        if let Some(children) = children {
-            for &child in &children.0 {
-                queue.push_back((child, local_transform));
-            }
-        }
-    }
-
-    entities
+    body: Entity,
 }
 
 fn build_shape(shape: &ColliderShape, scale: Vec3) -> SharedShape {
@@ -546,60 +524,4 @@ pub struct QueryFilter<'a> {
     pub layers: &'a [CollisionLayer],
     /// Exclude all matching entities with a collider.
     pub exclude_colliders: &'a [Entity],
-}
-
-#[cfg(test)]
-mod tests {
-    use glam::Vec3;
-    use openfo4_common::components::{Axis, Transform};
-    use openfo4_core::ecs::{Satisfies, World};
-    use openfo4_core::hierarchy::Children;
-
-    use crate::collect_collider_children;
-    use crate::components::{Capsule, Collider, ColliderShape, CollisionLayer, RigidBody};
-
-    fn create_dummy_collider() -> Collider {
-        Collider {
-            friction: 1.0,
-            restitution: 0.0,
-            shape: ColliderShape::Capsule(Capsule {
-                axis: Axis::X,
-                half_height: 1.0,
-                radius: 1.0,
-            }),
-            layer: CollisionLayer::STATIC,
-        }
-    }
-
-    #[test]
-    fn test_collect_collider_children() {
-        let mut world = World::new();
-        let e0 = world.spawn((
-            Transform::from_translation(Vec3::splat(2.0)),
-            create_dummy_collider(),
-        ));
-        let e1 = world.spawn((
-            Transform::from_translation(Vec3::splat(1.0)),
-            Children(vec![e0]),
-            create_dummy_collider(),
-        ));
-        let root = world.spawn((Transform::default(), RigidBody::DYNAMIC, Children(vec![e1])));
-
-        let view = world.view::<(
-            Satisfies<&RigidBody>,
-            Satisfies<&Collider>,
-            &Transform,
-            Option<&Children>,
-        )>();
-
-        assert_eq!(
-            collect_collider_children(root, &view),
-            [
-                (e0, Transform::from_translation(Vec3::splat(3.0))),
-                (e1, Transform::from_translation(Vec3::splat(1.0)))
-            ]
-            .into_iter()
-            .collect()
-        );
-    }
 }

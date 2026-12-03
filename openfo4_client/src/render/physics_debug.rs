@@ -7,6 +7,7 @@ use openfo4_core::ecs::World;
 use openfo4_game::cell::CellId;
 use openfo4_game::components::{Camera, NiTransform, Player, TriggerBox, WorldSpace};
 use openfo4_game::render::HitscanRaycast;
+use openfo4_game::state::GameState;
 use openfo4_game::state::npc::BodyPartBone;
 use openfo4_game::systems::ai::AiSystem;
 use openfo4_game::systems::door::{AUTOLOAD_DOOR_RADIUS, Door};
@@ -322,4 +323,8 @@ fn camera_worldspace(world: &World) -> Option<WorldSpace> {
     }
 
     None
+}
+
+pub fn draw_physics_engine_objects(game: &mut GameState, gizmos: &Gizmos) {
+    game.physics.render_debug(gizmos);
 }
