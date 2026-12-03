@@ -190,8 +190,14 @@ impl BoneTransformHierarchy {
         self.global[start]
     }
 
+    /// Sets the local [`Transform`] of the given `bone`.
+    ///
+    /// If the given `bone` does not exist, the operation is ignored.
     pub fn set_local(&mut self, bone: usize, transform: Transform) {
-        let Range { start, end } = *self.bones.get(bone).unwrap();
+        let Some(Range { start, end }) = self.bones.get(bone).copied() else {
+            return;
+        };
+
         self.local[start] = transform;
 
         match self.parents[start] {
