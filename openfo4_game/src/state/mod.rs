@@ -28,10 +28,10 @@ use openfo4_common::components::Transform;
 use openfo4_core::ecs::{Entity, World};
 use openfo4_core::events::EventBus;
 use openfo4_physics::PhysicsPipeline;
-use openfo4_tasks::TaskPool;
 use openfo4_tracing::trace_span;
 use parking_lot::Mutex;
 
+use crate::TaskPoolSet;
 use crate::assets::animation::AnimationSet;
 use crate::assets::init_asset_loader;
 use crate::cell::CellId;
@@ -42,7 +42,7 @@ use crate::loader::FileLoader;
 use crate::render::despawn_expired;
 use crate::shared::SharedState;
 use crate::state::anim_starter::AnimationSystem;
-use crate::state::animation::update_actor_animation_graphs;
+use crate::state::animation::{drive_animations, update_actor_animation_graphs};
 use crate::state::hardcoded::PLACED_ACTOR_PLAYER_REF;
 use crate::state::inputs::ActorInputEvent;
 use crate::state::level::Streamer;
@@ -78,7 +78,6 @@ pub const UPS: u32 = 60;
 
 /// The main simulation structure of a game world.
 pub struct GameState {
-    pool: Arc<TaskPool>,
     pub world: World,
     shared: Arc<SharedState>,
     level: Level,
@@ -100,12 +99,13 @@ pub struct GameState {
     door: DoorSystem,
     audio: AudioManager,
     time: Time,
+    pool: TaskPoolSet,
 }
 
 impl GameState {
     pub async fn new(
         shared: Arc<SharedState>,
-        pool: Arc<TaskPool>,
+        pool: TaskPoolSet,
         file_loader: Arc<FileLoader>,
         loader: Arc<EspLoader>,
         config: Config,
@@ -135,7 +135,7 @@ impl GameState {
         let executor = ExecutorBuilder::new(
             loader.clone(),
             file_loader.clone(),
-            pool.clone(),
+            pool.deferred.clone(),
             config.scripting,
         )
         .await;
@@ -143,7 +143,7 @@ impl GameState {
         let level = Level::new(
             loader.clone(),
             asset_loader.clone(),
-            pool.clone(),
+            pool.deferred.clone(),
             file_loader.clone(),
             shared.clone(),
             executor.loader(),
@@ -163,20 +163,24 @@ impl GameState {
         ));
 
         let quests = QuestManager::new(
-            pool.clone(),
+            pool.deferred.clone(),
             &loader,
             &mut executor,
             &level.loader(),
             conditions.clone(),
             asset_loader.clone(),
         );
-        let door = DoorSystem::new(pool.clone(), level.loader().clone());
+        let door = DoorSystem::new(pool.deferred.clone(), level.loader().clone());
 
         let animation = AnimationSystem::new(&loader, &conditions).await;
 
         Self {
             weather: WeatherSystem::new(loader.clone(), &asset_loader, &shared).await,
-            inventory: InventorySystem::new(pool.clone(), asset_loader.clone(), loader.clone()),
+            inventory: InventorySystem::new(
+                pool.deferred.clone(),
+                asset_loader.clone(),
+                loader.clone(),
+            ),
             pool,
             world,
             shared,
@@ -231,7 +235,7 @@ impl GameState {
         update_time(&mut self.world, Duration::from_secs_f32(1.0 / UPS as f32));
         self.weather.update(
             &mut self.world,
-            &self.pool,
+            &self.pool.deferred,
             &self.asset_loader,
             self.interval.timestep(),
         );
@@ -281,15 +285,11 @@ impl GameState {
             &mut self.event_bus,
             &mut self.executor,
         );
-        update_actor_animation_graphs(&mut self.world, &self.asset_loader, &self.pool);
+        update_actor_animation_graphs(&mut self.world, &self.asset_loader, &self.pool.deferred);
         update_animation_parameters(&mut self.world);
 
-        openfo4_animation::systems::drive_animations::<AnimationSet>(
-            &mut self.world,
-            Duration::from_secs(1) / UPS,
-            self.anim_event.take(),
-            &mut self.event_bus,
-        );
+        drive_animations(&self.world, &mut self.event_bus, &self.pool.compute);
+
         bounce_animation_events(&mut self.event_bus);
         animation::sync_skeleton_anchors(&mut self.world);
 

@@ -1,18 +1,24 @@
 use std::sync::Arc;
+use std::time::Duration;
 
+use crossbeam::queue::SegQueue;
 use hashbrown::HashSet;
 use openfo4_animation::driver::AnimationDriver;
 use openfo4_animation::skeleton::SkeletonInstance;
+use openfo4_animation::systems::update_animation;
 use openfo4_asset::AssetLoader;
 use openfo4_common::collections::slab::Slab;
 use openfo4_common::define_slab_key;
 use openfo4_core::ecs::{CommandBuffer, Entity, World};
+use openfo4_core::events::EventBus;
 use openfo4_core::hierarchy::Children;
 use openfo4_core::record::RecordId;
 use openfo4_esp::records::{SubgraphPerspective, SubgraphRole};
 use openfo4_tasks::TaskPool;
 use openfo4_tracing::trace_span;
 
+use crate::assets::animation::AnimationSet;
+use crate::state::UPS;
 use crate::state::actor::behavior::{ActorBehaviorData, ActorBehaviorDescriptor};
 use crate::state::anim_starter::ActiveBehaviorGraphs;
 use crate::state::npc::{ActorAnimationGraphData, ObjectKeywords};
@@ -206,4 +212,39 @@ pub fn sync_skeleton_anchors(world: &mut World) {
     }
 
     commands.run_on(world);
+}
+
+pub fn drive_animations(world: &World, events: &mut EventBus, compute_pool: &TaskPool) {
+    let mut query = world.query::<(
+        Entity,
+        &mut SkeletonInstance,
+        &mut AnimationDriver,
+        &AnimationSet,
+    )>();
+
+    let resp = &SegQueue::new();
+
+    compute_pool.scope(|s| {
+        for (entity, mut skeleton, mut driver, set) in query.iter() {
+            s.spawn(async move {
+                let _span = trace_span!("update_animation").entered();
+
+                let mut bus = EventBus::new();
+                update_animation(
+                    entity,
+                    &mut skeleton,
+                    &mut driver,
+                    &*set,
+                    Duration::from_secs(1) / UPS,
+                    &mut bus,
+                );
+
+                resp.push(bus);
+            });
+        }
+    });
+
+    while let Some(mut bus) = resp.pop() {
+        bus.move_to(events);
+    }
 }

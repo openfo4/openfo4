@@ -6,7 +6,7 @@ use hashbrown::HashMap;
 
 #[derive(Debug, Default)]
 pub struct EventBus {
-    events: HashMap<TypeId, Vec<Box<dyn Any>>>,
+    events: HashMap<TypeId, Vec<Box<dyn Any + Send + Sync + 'static>>>,
 }
 
 impl EventBus {
@@ -65,12 +65,12 @@ where
     }
 }
 
-pub trait Event: Send + Sync + 'static {}
+pub trait Event: Any + Send + Sync + 'static {}
 
 impl<T> Event for T where T: Send + Sync + 'static {}
 
 pub struct EventReader<'a, T> {
-    events: &'a [Box<dyn Any>],
+    events: &'a [Box<dyn Any + Send + Sync + 'static>],
     _marker: PhantomData<&'a T>,
 }
 
