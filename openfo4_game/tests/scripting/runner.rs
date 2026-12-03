@@ -17,6 +17,7 @@ use openfo4_core::record::{ModuleId, RecordId};
 use openfo4_core_pipeline::entities::Entities;
 use openfo4_esp::records::Cell;
 use openfo4_esp::{FormId, Record, RecordData, RecordHeaderFlags};
+use openfo4_game::TaskPoolSet;
 use openfo4_game::config::Config;
 use openfo4_game::loader::FileLoader;
 use openfo4_game::shared::SharedState;
@@ -57,7 +58,7 @@ impl TestRunnerBuilder {
     pub fn build(self) -> TestRunner {
         let entities = Entities::dummy();
         let shared = Arc::new(SharedState { entities });
-        let pool = Arc::new(TaskPool::new(1));
+        let pool = TaskPoolSet::new_single_threaded();
 
         let file_loader = create_file_loader(self.compiler);
         let loader = self.esp.build();
