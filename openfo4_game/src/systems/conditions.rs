@@ -74,7 +74,7 @@ impl ConditionCompiler {
 
         let res = build_func(conditions);
 
-        let name = format!("Condition_{}", record);
+        let name = format!("Condition_{}_{}", record, index);
         let mut class = Class {
             name: name.clone(),
             parent: "".to_owned(),
@@ -234,5 +234,11 @@ impl CompiledCondition {
         let target = target
             .map(|target| futures_lite::future::block_on(executor.get_or_load(world, target)));
         self.eval(executor, world, events, subject, target)
+    }
+
+    /// Returns whether this condition is empty, i.e. has no predcates and always evaluates to
+    /// `true`.
+    pub fn is_empty(&self) -> bool {
+        matches!(self.inner, Inner::Empty)
     }
 }
