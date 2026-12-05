@@ -15,6 +15,10 @@ use parking_lot::lock_api::{GuardNoSend, RawRwLock};
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct Entity(hecs::Entity);
 
+impl Entity {
+    pub const DANGLING: Self = Self(hecs::Entity::DANGLING);
+}
+
 impl Hash for Entity {
     fn hash<H>(&self, state: &mut H)
     where
