@@ -172,7 +172,12 @@ impl GameState {
         let door = DoorSystem::new(pool.deferred.clone(), level.loader().clone());
 
         let animation = AnimationSystem::new(&loader, &conditions).await;
-        let ai = AiSystem::new(loader.clone(), conditions, pool.deferred.clone());
+        let ai = AiSystem::new(
+            loader.clone(),
+            conditions,
+            pool.deferred.clone(),
+            level.loader().clone(),
+        );
 
         Self {
             weather: WeatherSystem::new(loader.clone(), &asset_loader, &shared).await,

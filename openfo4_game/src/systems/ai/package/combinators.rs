@@ -1,3 +1,5 @@
+use openfo4_tracing::trace_span;
+
 use crate::systems::ai::{Behavior, Context, Status};
 
 #[derive(Debug)]
@@ -19,6 +21,8 @@ impl Stacked {
 
 impl Behavior for Stacked {
     fn start(&mut self, ctx: &mut Context<'_>) {
+        let _span = trace_span!("Stacked::start").entered();
+
         for (index, child) in self.children.iter_mut().enumerate() {
             if child.is_valid(ctx) {
                 child.start(ctx);
@@ -29,6 +33,8 @@ impl Behavior for Stacked {
     }
 
     fn update(&mut self, ctx: &mut Context<'_>) -> Status {
+        let _span = trace_span!("Stacked::update").entered();
+
         let Some(active) = self.active else {
             return self.status;
         };
@@ -43,6 +49,8 @@ impl Behavior for Stacked {
     }
 
     fn finish(&mut self, ctx: &mut Context<'_>) {
+        let _span = trace_span!("Stacked::finish").entered();
+
         if let Some(active) = self.active {
             self.children[active].finish(ctx);
             self.active = None;
@@ -69,6 +77,8 @@ impl Sequence {
 
 impl Behavior for Sequence {
     fn start(&mut self, ctx: &mut Context<'_>) {
+        let _span = trace_span!("Sequence::start").entered();
+
         if let Some(first) = self.children.first_mut() {
             first.start(ctx);
             self.current = Some(0);
@@ -76,6 +86,8 @@ impl Behavior for Sequence {
     }
 
     fn update(&mut self, ctx: &mut Context<'_>) -> Status {
+        let _span = trace_span!("Sequence::update").entered();
+
         let Some(mut current) = self.current else {
             return self.status;
         };
@@ -101,6 +113,8 @@ impl Behavior for Sequence {
     }
 
     fn finish(&mut self, ctx: &mut Context<'_>) {
+        let _span = trace_span!("Sequence::finish").entered();
+
         if let Some(current) = self.current.take() {
             self.children[current].finish(ctx);
         }
@@ -126,6 +140,8 @@ impl Simultaneous {
 
 impl Behavior for Simultaneous {
     fn start(&mut self, ctx: &mut Context<'_>) {
+        let _span = trace_span!("Simultaneous::start").entered();
+
         for child in &mut self.children {
             child.start(ctx);
         }
@@ -134,6 +150,8 @@ impl Behavior for Simultaneous {
     }
 
     fn update(&mut self, ctx: &mut Context<'_>) -> Status {
+        let _span = trace_span!("Simultaneous::update").entered();
+
         if !self.active {
             return self.status;
         }
@@ -158,6 +176,8 @@ impl Behavior for Simultaneous {
     }
 
     fn finish(&mut self, ctx: &mut Context<'_>) {
+        let _span = trace_span!("Simultaneous::finish").entered();
+
         if !self.active {
             return;
         }
