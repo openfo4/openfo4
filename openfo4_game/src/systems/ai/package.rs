@@ -7,21 +7,25 @@ mod unlock_doors;
 mod use_weapon;
 mod wait;
 
-use std::cell::RefCell;
-use std::rc::Rc;
 use std::sync::Arc;
 
 use hashbrown::HashMap;
+use openfo4_common::components::Transform;
 use openfo4_core::record::RecordId;
 use openfo4_esp::records::package::{
     Package, PackageDataInputValue, PackageDataLocationValue, PackageProcedureId,
     PackageTargetDataValue, PackageTreeBehavior, PackageTreeNode,
 };
 use openfo4_esp::{RecordData, RecordKind};
+use openfo4_tasks::Task;
+use openfo4_tracing::trace_span;
 use parking_lot::Mutex;
 
 use crate::assets::nif::NIF_TO_METERS;
+use crate::components::NiTransform;
 use crate::state::esp::{self, EspLoader};
+use crate::state::level::loader::EntityRef;
+use crate::state::level::partial::PartialEntityFlags;
 use crate::systems::ai::package::combinators::{Sequence, Simultaneous, Stacked};
 use crate::systems::ai::package::eat::Eat;
 use crate::systems::ai::package::sandbox::Sandbox;
@@ -254,6 +258,22 @@ enum Value {
     Target(TargetValue),
 }
 
+impl Value {
+    pub const fn to_bool(self) -> Option<bool> {
+        match self {
+            Self::Bool(v) => Some(v),
+            _ => None,
+        }
+    }
+
+    pub const fn to_location(self) -> Option<LocationValue> {
+        match self {
+            Self::Location(v) => Some(v),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 enum LocationValue {
     /// The location of this specific reference.
@@ -262,6 +282,65 @@ enum LocationValue {
     Cell { cell: RecordId },
     /// Near the editor location of this reference.
     EditorLocation { radius: f32 },
+}
+
+impl LocationValue {
+    fn load(&self, ctx: &mut Context<'_>) -> Option<Task<Option<Location>>> {
+        let task = match self {
+            Self::Reference { target, radius: _ } => {
+                let target = *target;
+                let loader = ctx.entity_loader.clone();
+
+                ctx.pool.spawn(async move {
+                    loader
+                        .load(target, PartialEntityFlags::NONE)
+                        .await
+                        .inspect_err(|err| {
+                            tracing::error!("failed to load entity {:?}", err);
+                        })
+                        .ok()
+                        .map(Location::Reference)
+                })
+            }
+            Self::EditorLocation { radius: _ } => {
+                let Some(id) = ctx.placed_id() else {
+                    tracing::debug!(
+                        "cannot use editor location as location for dynamically spawned entity"
+                    );
+                    return None;
+                };
+
+                let loader = ctx.esp.clone();
+                ctx.pool.spawn(async move {
+                    let Ok(record) = loader
+                        .lookup(Some(RecordKind::PlacedNpc), id)
+                        .await
+                        .inspect_err(|err| {
+                            tracing::error!("failed to load editor location for {id}: {err}");
+                        })
+                    else {
+                        return None;
+                    };
+
+                    let RecordData::PlacedNpc(data) = record.local.data else {
+                        return None;
+                    };
+
+                    let position = data.position?;
+                    let transform = NiTransform::from(position);
+                    Some(Location::Static(transform.into()))
+                })
+            }
+            x => todo!("{:?}", x),
+        };
+
+        Some(task)
+    }
+}
+
+enum Location {
+    Static(Transform),
+    Reference(EntityRef),
 }
 
 #[derive(Clone, Debug)]
@@ -286,6 +365,8 @@ impl Behavior for PackageBehavior {
     }
 
     fn start(&mut self, ctx: &mut Context<'_>) {
+        let _span = trace_span!("PackageBehavior::start").entered();
+
         ctx.set_data(self.variables.clone());
 
         if let Some(inner) = &mut self.tree {
@@ -294,6 +375,8 @@ impl Behavior for PackageBehavior {
     }
 
     fn update(&mut self, ctx: &mut Context<'_>) -> Status {
+        let _span = trace_span!("PackageBehavior::update").entered();
+
         ctx.set_data(self.variables.clone());
 
         if let Some(inner) = &mut self.tree {
@@ -304,6 +387,8 @@ impl Behavior for PackageBehavior {
     }
 
     fn finish(&mut self, ctx: &mut Context<'_>) {
+        let _span = trace_span!("PackageBehavior::finish").entered();
+
         ctx.set_data(self.variables.clone());
 
         if let Some(inner) = &mut self.tree {

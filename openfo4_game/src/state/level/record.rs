@@ -301,24 +301,8 @@ impl SpawnEntity {
     }
 
     pub fn null(position: PositionRotation) -> Self {
-        let transform = Transform {
-            translation: Vec3::new(
-                position.position_x,
-                position.position_y,
-                position.position_z,
-            ),
-            // Rotation is negative for some reason?
-            rotation: Quat::from_euler(
-                EulerRot::XYZ,
-                -position.rotation_x,
-                -position.rotation_y,
-                -position.rotation_z,
-            ),
-            scale: Vec3::splat(1.0),
-        };
-
         Self {
-            transform: NiTransform::from_ni_transform(transform),
+            transform: NiTransform::from(position),
             scene: None,
             collider: None,
             object: None,
