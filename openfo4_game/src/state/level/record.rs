@@ -38,7 +38,7 @@ use crate::state::level::terrain::load_land;
 use crate::state::level::{LoadContext, TransientEntityId};
 use crate::state::npc::ObjectKeywords;
 use crate::state::terrain::{TerrainManager, TerrainRegion};
-use crate::systems::ai::AiComponent;
+use crate::systems::ai::EnableAiMarker;
 use crate::systems::door::{Door, DoorState, PortalDoor};
 use crate::systems::equipment::{Equipment, equip_item};
 use crate::systems::global::GlobalProperties;
@@ -177,7 +177,6 @@ impl SpawnEntity {
 
         if let Some(scene) = actor_scene {
             scene.instantiate(world, entity);
-            world.insert_one(entity, AiComponent).unwrap();
         }
 
         if let Some(data) = actor_data {
