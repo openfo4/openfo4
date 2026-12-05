@@ -1,11 +1,12 @@
 use std::ops::{Mul, MulAssign};
 
-use glam::{IVec3, Quat, Vec3};
+use glam::{EulerRot, IVec3, Quat, Vec3};
 use hashbrown::{HashMap, HashSet};
 use openfo4_common::components::{Color, Transform};
 use openfo4_core::ecs::Entity;
 use openfo4_core::record::RecordId;
 use openfo4_core::transform::ConvertCoordinateSystem;
+use openfo4_esp::records::PositionRotation;
 
 use crate::systems::camera::CameraMode;
 use crate::systems::inventory::ItemStack;
@@ -68,6 +69,26 @@ impl Mul for NiTransform {
 impl MulAssign for NiTransform {
     fn mul_assign(&mut self, rhs: Self) {
         *self = *self * rhs;
+    }
+}
+
+impl From<PositionRotation> for NiTransform {
+    fn from(position: PositionRotation) -> Self {
+        Self::from_ni_transform(Transform {
+            translation: Vec3::new(
+                position.position_x,
+                position.position_y,
+                position.position_z,
+            ),
+            // Rotation is negative for some reason?
+            rotation: Quat::from_euler(
+                EulerRot::XYZ,
+                -position.rotation_x,
+                -position.rotation_y,
+                -position.rotation_z,
+            ),
+            scale: Vec3::splat(1.0),
+        })
     }
 }
 

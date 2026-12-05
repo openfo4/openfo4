@@ -12,13 +12,15 @@ use openfo4_core::ecs::{Entity, World};
 use openfo4_core::events::{Event, EventBus, EventReader};
 use openfo4_core::record::RecordId;
 use openfo4_esp::FormId;
+use openfo4_esp::records::PlacedObject;
 use openfo4_tasks::{Task, TaskPool};
 use openfo4_tracing::trace_span;
 use slab::Slab;
 
-use crate::components::{Player, WorldSpace};
+use crate::components::{BaseObject, PlacedReference, Player, WorldSpace};
 use crate::state::esp::EspLoader;
 use crate::state::hardcoded::HARDCODED_MODULE_ID;
+use crate::state::level::loader::EntityLoader;
 use crate::systems::ai::combat::{CombatBehavior, DefaultCombatPackageConfig};
 use crate::systems::ai::package::{PackageBehavior, PackageLoader};
 use crate::systems::conditions::ConditionCompiler;
@@ -36,6 +38,8 @@ pub struct AiSystem {
     entities: HashMap<Entity, PackageStackState>,
     pool: Arc<TaskPool>,
     dead_packages: Vec<(Entity, PackageBehavior)>,
+    entity_loader: Arc<EntityLoader>,
+    esp: Arc<EspLoader>,
 }
 
 impl AiSystem {
@@ -43,9 +47,10 @@ impl AiSystem {
         esp: Arc<EspLoader>,
         conditions: Arc<ConditionCompiler>,
         pool: Arc<TaskPool>,
+        entity_loader: Arc<EntityLoader>,
     ) -> Self {
         Self {
-            loader: Arc::new(PackageLoader::new(esp, conditions)),
+            loader: Arc::new(PackageLoader::new(esp.clone(), conditions)),
             events: EventBus::new(),
             paths: Slab::new(),
             behaviors: HashMap::new(),
@@ -54,6 +59,8 @@ impl AiSystem {
             entities: HashMap::new(),
             pool,
             dead_packages: Vec::new(),
+            esp,
+            entity_loader,
         }
     }
 
@@ -221,6 +228,9 @@ impl AiSystem {
             tx_events: &mut self.events,
             executor,
             data: HashMap::new(),
+            entity_loader: &self.entity_loader,
+            esp: &self.esp,
+            pool: &self.pool,
         };
 
         for (entity, stack) in queue {
@@ -256,10 +266,14 @@ impl AiSystem {
 
                 if state.active != Some(id) {
                     package.start(&mut ctx);
+                    state.active = Some(id);
                 }
 
-                package.update(&mut ctx);
-                state.active = Some(id);
+                let status = package.update(&mut ctx);
+                if status != Status::Running {
+                    package.finish(&mut ctx);
+                    state.active = None;
+                }
 
                 break;
             }
@@ -330,6 +344,9 @@ struct Context<'a> {
     tx_events: &'a mut EventBus,
     executor: &'a mut Executor,
     data: HashMap<TypeId, Rc<dyn Any>>,
+    pool: &'a TaskPool,
+    entity_loader: &'a Arc<EntityLoader>,
+    esp: &'a Arc<EspLoader>,
 }
 
 impl Context<'_> {
@@ -345,6 +362,18 @@ impl Context<'_> {
         T: Event,
     {
         self.tx_events.send(event);
+    }
+
+    /// Returns the ID of the actor base.
+    fn base_object(&self) -> RecordId {
+        self.world.get::<&BaseObject>(self.entity).unwrap().record
+    }
+
+    fn placed_id(&self) -> Option<RecordId> {
+        self.world
+            .get::<&PlacedReference>(self.entity)
+            .map(|v| v.0)
+            .ok()
     }
 
     fn data<T>(&self) -> Rc<T>
@@ -364,5 +393,11 @@ impl Context<'_> {
         T: Any,
     {
         self.data.insert(TypeId::of::<T>(), Rc::new(data));
+    }
+
+    fn spawn<F>(&self, f: F)
+    where
+        F: Future + Send + Sync + 'static,
+    {
     }
 }
