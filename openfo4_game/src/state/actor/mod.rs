@@ -27,6 +27,7 @@ use crate::state::level::leveled_list::select_from_leveled_list;
 use crate::state::npc::ActorMovementSpeeds;
 use crate::systems::FacingDirection;
 use crate::systems::actor_value::{ActorValue, ActorValueProperties};
+use crate::systems::ai::{EnableAiMarker, PackageStack};
 use crate::systems::equipment::Equipment;
 use crate::systems::inventory::{
     AddItemEvent, AddItemEventAsync, EquipItemEvent, Inventory, ItemStack,
@@ -50,6 +51,7 @@ pub struct ActorData {
     dead: bool,
     speeds: Option<ActorMovementSpeeds>,
     pub keywords: HashSet<RecordId>,
+    packages: PackageStack,
 }
 
 impl ActorData {
@@ -184,6 +186,7 @@ impl ActorData {
             items: props.items,
             skin,
             speeds,
+            packages: props.packages,
         })
     }
 
@@ -244,12 +247,15 @@ impl ActorData {
                     MovementSpeed::default(),
                     MovementState::default(),
                     FacingDirection::default(),
+                    self.packages,
                 ),
             )
             .unwrap();
 
         if self.dead {
             world.insert_one(root, DeadActor).unwrap();
+        } else {
+            world.insert_one(root, EnableAiMarker).unwrap();
         }
 
         if let Some(speeds) = self.speeds {
@@ -283,6 +289,9 @@ async fn resolve_actor_props(esp: &EspLoader, npc: &GlobalRecord) -> ActorProps 
     // Inventory
     let mut outfit = None;
     let mut items = Vec::new();
+
+    // AI Packages
+    let mut packages = PackageStack::default();
 
     let mut queue = VecDeque::new();
     queue.push_back((NpcTemplateFlags::all(), Cow::Borrowed(npc)));
@@ -394,6 +403,17 @@ async fn resolve_actor_props(esp: &EspLoader, npc: &GlobalRecord) -> ActorProps 
                         .collect();
                 }
 
+                if flags.contains(NpcTemplateFlags::AI_PACKAGES) {
+                    // The stack is ordered top-down, i.e. packages with higher
+                    // priority come first in memory.
+                    packages = data
+                        .ai_packages
+                        .iter()
+                        .rev()
+                        .map(|id| esp.resolve_form(*id, record.id).unwrap())
+                        .collect();
+                }
+
                 if let Some(template) = data.template_actors {
                     // Leveled template actor refer to the same actor for multiple
                     // categories. It is important that we select the same one for
@@ -493,6 +513,7 @@ async fn resolve_actor_props(esp: &EspLoader, npc: &GlobalRecord) -> ActorProps 
         factions,
         items,
         voice_type,
+        packages,
     }
 }
 
@@ -514,6 +535,7 @@ struct ActorProps {
     factions: HashMap<RecordId, i32>,
     items: Vec<(RecordId, u64)>,
     voice_type: Option<RecordId>,
+    packages: PackageStack,
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]

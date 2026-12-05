@@ -1,42 +1,69 @@
-use std::time::Instant;
+mod combat;
+mod movement;
+mod package;
 
-use glam::Vec3;
+use std::any::{Any, TypeId};
+use std::rc::Rc;
+use std::sync::Arc;
+
 use hashbrown::HashMap;
-use openfo4_ai::navmesh::{Agent, Mesh, NavMesh, Path};
-use openfo4_common::components::Transform;
-use openfo4_common::math::Ray;
+use openfo4_ai::navmesh::{Mesh, NavMesh, Path};
 use openfo4_core::ecs::{Entity, World};
 use openfo4_core::events::{Event, EventBus, EventReader};
 use openfo4_core::record::RecordId;
 use openfo4_esp::FormId;
+use openfo4_tasks::{Task, TaskPool};
 use openfo4_tracing::trace_span;
 use slab::Slab;
 
-use crate::components::{Grounded, Player, WorldSpace};
-use crate::interval::Interval;
+use crate::components::{Player, WorldSpace};
+use crate::state::esp::EspLoader;
 use crate::state::hardcoded::HARDCODED_MODULE_ID;
 use crate::systems::ai::combat::{CombatBehavior, DefaultCombatPackageConfig};
-use crate::systems::ai::movement::MoveTo;
+use crate::systems::ai::package::{PackageBehavior, PackageLoader};
+use crate::systems::conditions::ConditionCompiler;
 use crate::systems::pathing;
+use crate::systems::scripting::Executor;
 
-pub mod combat;
-pub mod movement;
-
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct AiSystem {
     pub navmeshes: HashMap<WorldSpace, NavMesh>,
     navmesh_entities: HashMap<Entity, ()>,
     pub paths: Slab<(Entity, Path)>,
     behaviors: HashMap<Entity, CombatBehavior>,
     events: EventBus,
+    loader: Arc<PackageLoader>,
+    entities: HashMap<Entity, PackageStackState>,
+    pool: Arc<TaskPool>,
+    dead_packages: Vec<(Entity, PackageBehavior)>,
 }
 
 impl AiSystem {
-    pub fn update(&mut self, world: &mut World, events: &mut EventBus) {
+    pub fn new(
+        esp: Arc<EspLoader>,
+        conditions: Arc<ConditionCompiler>,
+        pool: Arc<TaskPool>,
+    ) -> Self {
+        Self {
+            loader: Arc::new(PackageLoader::new(esp, conditions)),
+            events: EventBus::new(),
+            paths: Slab::new(),
+            behaviors: HashMap::new(),
+            navmesh_entities: HashMap::new(),
+            navmeshes: HashMap::new(),
+            entities: HashMap::new(),
+            pool,
+            dead_packages: Vec::new(),
+        }
+    }
+
+    pub fn update(&mut self, world: &mut World, events: &mut EventBus, executor: &mut Executor) {
         let _span = trace_span!("AiSystem::update").entered();
 
         self.update_navmeshes(world);
-        self.update_ai_actors(world, events);
+        // self.update_ai_actors(world, events);
+        self.update_package_stacks(world);
+        self.run_packages(world, events, executor);
     }
 
     pub fn run_events(&mut self, world: &mut World, events: &mut EventBus) {
@@ -67,73 +94,182 @@ impl AiSystem {
         }
     }
 
-    fn update_ai_actors(&mut self, world: &mut World, events: &EventBus) {
-        let mut entities = Vec::new();
-        for (e, _) in world.query_mut::<(Entity, &AiComponent)>() {
-            entities.push(e);
+    // fn update_ai_actors(&mut self, world: &mut World, events: &EventBus) {
+    //     let mut entities = Vec::new();
+    //     for (e, _) in world.query_mut::<(Entity, &EnableAiMarker)>() {
+    //         entities.push(e);
+    //     }
+
+    //     let Some(player) = world
+    //         .query::<(Entity, &Player)>()
+    //         .iter()
+    //         .map(|(e, _)| e)
+    //         .next()
+    //     else {
+    //         return;
+    //     };
+
+    //     for e in entities {
+    //         if world.get::<&Player>(e).is_ok() {
+    //             continue;
+    //         }
+
+    //         let bh = self.behaviors.entry(e).or_insert_with(|| {
+    //             CombatBehavior::new(DefaultCombatPackageConfig::default(), vec![player])
+    //         });
+
+    //         let mut ctx = Context {
+    //             entity: e,
+    //             worldspace: WorldSpace {
+    //                 record: RecordId::new(HARDCODED_MODULE_ID, FormId(0x3c)),
+    //                 is_interior: false,
+    //             },
+    //             navmeshes: &self.navmeshes,
+    //             world,
+    //             paths: &mut self.paths,
+    //             rx_events: events,
+    //             tx_events: &mut self.events,
+    //         };
+
+    //         bh.update(&mut ctx);
+    //     }
+    // }
+
+    fn update_package_stacks(&mut self, world: &World) {
+        let _span = trace_span!("AiSystem::update_package_stacks").entered();
+
+        for entity in world
+            .component_added::<PackageStack>()
+            .chain(world.component_changed::<PackageStack>())
+        {
+            let Ok(stack) = world.get::<&PackageStack>(entity) else {
+                continue;
+            };
+
+            let state = self.entities.entry(entity).or_default();
+
+            for id in &stack.stack {
+                if state.packages.contains_key(id) || state.loading.contains_key(id) {
+                    continue;
+                }
+
+                let id = *id;
+                let loader = self.loader.clone();
+                let task = self.pool.spawn(async move {
+                    loader
+                        .load(id)
+                        .await
+                        .inspect_err(|err| {
+                            tracing::error!("failed to load package {id}: {err}");
+                        })
+                        .ok()
+                });
+                state.loading.insert(id, task);
+            }
         }
 
-        let Some(player) = world
-            .query::<(Entity, &Player)>()
-            .iter()
-            .map(|(e, _)| e)
-            .next()
-        else {
-            return;
+        for entity in world.component_removed::<PackageStack>() {
+            // If we have started a package we must also finish it before dropping it.
+            if let Some(mut state) = self.entities.remove(&entity)
+                && let Some(active) = state.active
+                && let Some(Some(package)) = state.packages.remove(&active)
+            {
+                self.dead_packages.push((entity, package));
+            }
+        }
+
+        for state in self.entities.values_mut() {
+            state.loading.retain(|id, task| {
+                let Some(package) = task.get_output() else {
+                    return true;
+                };
+
+                let Some(package) = package else {
+                    tracing::warn!("package {id} failed to load for actor");
+
+                    // We still need to insert the package here to signal that it failed
+                    // to load, otherwise it would be loaded again next frame.
+                    state.packages.insert(*id, None);
+                    return false;
+                };
+
+                state.packages.insert(*id, Some(package));
+                false
+            });
+        }
+    }
+
+    fn run_packages(&mut self, world: &mut World, events: &EventBus, executor: &mut Executor) {
+        let _span = trace_span!("AiSystem::run_packages").entered();
+
+        let mut queue = Vec::new();
+
+        for (entity, stack, _) in world.query_mut::<(Entity, &PackageStack, &EnableAiMarker)>() {
+            queue.push((entity, stack.clone()));
+        }
+
+        let mut ctx = Context {
+            entity: Entity::DANGLING,
+            worldspace: WorldSpace {
+                record: RecordId::new(HARDCODED_MODULE_ID, FormId(0x3c)),
+                is_interior: false,
+            },
+            navmeshes: &self.navmeshes,
+            world,
+            paths: &mut self.paths,
+            rx_events: events,
+            tx_events: &mut self.events,
+            executor,
+            data: HashMap::new(),
         };
 
-        for e in entities {
-            if world.get::<&Player>(e).is_ok() {
+        for (entity, stack) in queue {
+            ctx.entity = entity;
+            ctx.data.clear();
+
+            let Some(state) = self.entities.get_mut(&entity) else {
                 continue;
+            };
+
+            // Select the top-most package that has finished loading.
+            for id in stack.stack.iter().rev().copied() {
+                let Some(Some(package)) = state.packages.get_mut(&id) else {
+                    continue;
+                };
+
+                if !package.is_valid(&mut ctx) {
+                    continue;
+                }
+
+                if let Some(active) = state.active
+                    && active != id
+                    && let Some(Some(active)) = state.packages.get_mut(&active)
+                {
+                    active.finish(&mut ctx);
+                }
+
+                let Some(Some(package)) = state.packages.get_mut(&id) else {
+                    continue;
+                };
+
+                tracing::trace!("run package {} for {:?}", id, entity);
+
+                if state.active != Some(id) {
+                    package.start(&mut ctx);
+                }
+
+                package.update(&mut ctx);
+                state.active = Some(id);
+
+                break;
             }
+        }
 
-            let bh = self.behaviors.entry(e).or_insert_with(|| {
-                CombatBehavior::new(DefaultCombatPackageConfig::default(), vec![player])
-            });
-
-            let mut ctx = Context {
-                entity: e,
-                worldspace: WorldSpace {
-                    record: RecordId::new(HARDCODED_MODULE_ID, FormId(0x3c)),
-                    is_interior: false,
-                },
-                navmeshes: &self.navmeshes,
-                world,
-                paths: &mut self.paths,
-                rx_events: events,
-                tx_events: &mut self.events,
-            };
-
-            bh.update(&mut ctx);
+        for (entity, mut package) in self.dead_packages.drain(..) {
+            ctx.entity = entity;
+            package.finish(&mut ctx);
         }
     }
-
-    pub fn test_player_path(&mut self, world: &World) {
-        for (entity, _, transform, worldspace) in world
-            .query::<(Entity, &Player, &Transform, &WorldSpace)>()
-            .iter()
-        {
-            let navmesh = self.navmeshes.get(&*worldspace).unwrap();
-
-            let mut target = *transform;
-            target.translation.x += 10.0;
-
-            let Some(path) = navmesh.search(
-                &Agent {
-                    position: transform.translation,
-                    width: 1.0,
-                },
-                target.translation,
-            ) else {
-                tracing::error!("no path");
-                return;
-            };
-        }
-    }
-}
-
-pub trait AiPackage {
-    fn update(&mut self);
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
@@ -143,12 +279,40 @@ enum Status {
     Running,
 }
 
-pub struct AiComponent;
+/// Marker component for actors that have AI processing enabled.
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+pub struct EnableAiMarker;
 
-#[derive(Debug)]
-struct BehaviorTree {}
+#[derive(Clone, Debug, Default)]
+pub struct PackageStack {
+    stack: Vec<RecordId>,
+}
 
-trait Behavior {
+impl FromIterator<RecordId> for PackageStack {
+    fn from_iter<I: IntoIterator<Item = RecordId>>(iter: I) -> Self {
+        Self {
+            stack: iter.into_iter().collect(),
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+struct PackageStackState {
+    loading: HashMap<RecordId, Task<Option<PackageBehavior>>>,
+    packages: HashMap<RecordId, Option<PackageBehavior>>,
+    /// The last active package.
+    active: Option<RecordId>,
+}
+
+trait Behavior: Send + Sync + 'static + std::fmt::Debug {
+    /// Is this behavior valid for execution?
+    ///
+    /// This is only considered a hint, a behavior should still expect to be started when
+    /// `is_valid` returns `false`.
+    fn is_valid(&mut self, _ctx: &mut Context<'_>) -> bool {
+        true
+    }
+
     fn start(&mut self, ctx: &mut Context<'_>);
 
     fn update(&mut self, ctx: &mut Context<'_>) -> Status;
@@ -164,6 +328,8 @@ struct Context<'a> {
     paths: &'a mut Slab<(Entity, Path)>,
     rx_events: &'a EventBus,
     tx_events: &'a mut EventBus,
+    executor: &'a mut Executor,
+    data: HashMap<TypeId, Rc<dyn Any>>,
 }
 
 impl Context<'_> {
@@ -180,98 +346,23 @@ impl Context<'_> {
     {
         self.tx_events.send(event);
     }
-}
 
-#[derive(Debug)]
-struct RandomMovement {
-    target: Option<MoveTo>,
-    timer: Interval,
-}
-
-impl Behavior for RandomMovement {
-    fn start(&mut self, ctx: &mut Context<'_>) {}
-
-    fn update(&mut self, ctx: &mut Context<'_>) -> Status {
-        match &mut self.target {
-            Some(target) => {
-                let s = target.update(ctx);
-                dbg!(s);
-                if s == Status::Running {
-                    return Status::Running;
-                }
-
-                self.target = None;
-            }
+    fn data<T>(&self) -> Rc<T>
+    where
+        T: Any,
+    {
+        match self.data.get(&TypeId::of::<T>()) {
+            Some(data) => data.clone().downcast::<T>().unwrap(),
             None => {
-                if self.timer.is_ready(Instant::now()) {
-                    let Ok(position) = ctx.world.get::<&Transform>(ctx.entity).map(|v| *v) else {
-                        return Status::Failure;
-                    };
-
-                    if ctx.world.get::<&Grounded>(ctx.entity).is_err() {
-                        return Status::Running;
-                    }
-
-                    let sign_x = rand::random::<bool>();
-                    let sign_y = rand::random::<bool>();
-
-                    let mut target = position.translation;
-                    if sign_x {
-                        target.x += 1.0;
-                    } else {
-                        target.x -= 1.0;
-                    }
-                    if sign_y {
-                        target.z += 1.0;
-                    } else {
-                        target.z -= 1.0;
-                    }
-
-                    dbg!("pre", target);
-
-                    let navmesh = ctx.navmeshes.get(&ctx.worldspace).unwrap();
-                    if let Some(toi) = navmesh.cast_ray(Ray::new(target, Vec3::Y), f32::MAX) {
-                        dbg!("toi up", toi);
-                        target += toi * Vec3::Y;
-                    } else if let Some(toi) = navmesh.cast_ray(Ray::new(target, -Vec3::Y), f32::MAX)
-                    {
-                        dbg!("toi down", toi);
-                        target -= toi * Vec3::Y;
-                    }
-
-                    // target += 0.01 * Vec3::Y;
-
-                    dbg!("post", &target);
-
-                    let mut mt = MoveTo::new(target, 225.0);
-                    mt.start(ctx);
-                    self.target = Some(mt);
-                }
+                panic!("no data of type {} provided", std::any::type_name::<T>());
             }
         }
-
-        Status::Running
     }
 
-    fn finish(&mut self, ctx: &mut Context<'_>) {}
-}
-
-pub struct AiPackages {
-    pub combat: CombatBehavior,
-}
-
-#[derive(Clone, Debug)]
-pub struct Sandbox {}
-
-trait Node {
-    type Result;
-    type Error;
-
-    #[expect(unused)]
-    fn init(&mut self, ctx: &mut Context<'_>) {}
-
-    // fn update(&mut self, ctx: &mut Context<'_>) -> Status<Self::Result, Self::Error>;
-
-    #[expect(unused)]
-    fn deinit(&mut self, ctx: &mut Context<'_>) {}
+    fn set_data<T>(&mut self, data: T)
+    where
+        T: Any,
+    {
+        self.data.insert(TypeId::of::<T>(), Rc::new(data));
+    }
 }

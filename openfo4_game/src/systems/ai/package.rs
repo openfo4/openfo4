@@ -1,0 +1,370 @@
+mod combinators;
+mod eat;
+mod sandbox;
+mod sit;
+mod travel;
+mod unlock_doors;
+mod use_weapon;
+mod wait;
+
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::Arc;
+
+use hashbrown::HashMap;
+use openfo4_core::record::RecordId;
+use openfo4_esp::records::package::{
+    Package, PackageDataInputValue, PackageDataLocationValue, PackageProcedureId,
+    PackageTargetDataValue, PackageTreeBehavior, PackageTreeNode,
+};
+use openfo4_esp::{RecordData, RecordKind};
+use parking_lot::Mutex;
+
+use crate::assets::nif::NIF_TO_METERS;
+use crate::state::esp::{self, EspLoader};
+use crate::systems::ai::package::combinators::{Sequence, Simultaneous, Stacked};
+use crate::systems::ai::package::eat::Eat;
+use crate::systems::ai::package::sandbox::Sandbox;
+use crate::systems::ai::package::sit::Sit;
+use crate::systems::ai::package::travel::Travel;
+use crate::systems::ai::package::unlock_doors::UnlockDoors;
+use crate::systems::ai::package::use_weapon::UseWeapon;
+use crate::systems::ai::package::wait::Wait;
+use crate::systems::ai::{Behavior, Context, Status};
+use crate::systems::conditions::{CompiledCondition, ConditionCompiler};
+
+#[derive(Debug)]
+pub struct PackageLoader {
+    conditions: Arc<ConditionCompiler>,
+    esp: Arc<EspLoader>,
+}
+
+impl PackageLoader {
+    pub fn new(esp: Arc<EspLoader>, conditions: Arc<ConditionCompiler>) -> Self {
+        Self { esp, conditions }
+    }
+
+    pub async fn load(&self, id: RecordId) -> Result<PackageBehavior, esp::Error> {
+        let mut next_package = Some(id);
+
+        let mut root_package = None;
+        let mut values = HashMap::new();
+
+        let mut conditions = Vec::new();
+
+        while let Some(id) = next_package.take() {
+            let record = self.esp.lookup(Some(RecordKind::Package), id).await?;
+
+            let RecordData::Package(package) = record.local.data else {
+                todo!();
+            };
+
+            let template = match package.counter {
+                Some(c) if !c.package_template.is_null() => Some(c.package_template),
+                _ => None,
+            };
+
+            conditions.extend(package.conditions.conditions.clone());
+
+            for (value, index) in package.data_input_values.iter().zip(&*package.data_inputs) {
+                // Value was already overriden by another package that inherits from this package.
+                if values.contains_key(&index.index) {
+                    continue;
+                }
+
+                let value = match value {
+                    PackageDataInputValue::Bool(val) => Value::Bool(*val),
+                    PackageDataInputValue::Int(val) => Value::I32(*val),
+                    PackageDataInputValue::Float(val) => Value::F32(*val),
+                    PackageDataInputValue::Location(location) => {
+                        let radius = location.radius as f32 * NIF_TO_METERS;
+
+                        match location.value {
+                            PackageDataLocationValue::Reference(target) => {
+                                let target = self.esp.resolve_form(target, id).unwrap();
+                                Value::Location(LocationValue::Reference { target, radius })
+                            }
+                            PackageDataLocationValue::Cell(cell) => {
+                                let cell = self.esp.resolve_form(cell, id).unwrap();
+                                Value::Location(LocationValue::Cell { cell })
+                            }
+                            PackageDataLocationValue::NearEditorLocation(_) => {
+                                Value::Location(LocationValue::EditorLocation { radius })
+                            }
+                            x => todo!("{:?}", x),
+                        }
+                    }
+                    PackageDataInputValue::SingleRef(target) => match target.value {
+                        PackageTargetDataValue::SpecificReference(target) => {
+                            let target = self.esp.resolve_form(target, id).unwrap();
+                            Value::Target(TargetValue::Reference { target })
+                        }
+                        x => todo!("{:?}", x),
+                    },
+                    PackageDataInputValue::TargetSelector(selector) => match selector.value {
+                        PackageTargetDataValue::ObjectType(ty) => {
+                            // TODO
+                            Value::Bool(false)
+                        }
+                        x => todo!("{:?}", x),
+                    },
+                    x => todo!("{:?}", x),
+                };
+
+                values.insert(index.index, value);
+            }
+
+            if let Some(template) = template {
+                let template = self.esp.resolve_form(template, id).unwrap();
+                next_package = Some(template);
+            } else {
+                root_package = Some((id, package));
+            }
+        }
+
+        let Some((root_id, package)) = root_package else {
+            todo!();
+        };
+
+        let mut variables = Vec::new();
+        let mut mappings = HashMap::new();
+
+        for index in &*package.data_inputs {
+            let variable = variables.len();
+            mappings.insert(index.index, VariableId(variable));
+
+            let value = values.remove(&index.index).unwrap();
+            variables.push(value);
+        }
+
+        let tree = self
+            .build_procedure_tree(root_id, &package, &mappings)
+            .await;
+
+        // Use `usize::MAX` as our index here to avoid colliding with the
+        // indices given to conditions of the procedure tree nodes.
+        let condition = self.conditions.compile(id, usize::MAX, &conditions).await;
+
+        Ok(PackageBehavior {
+            tree,
+            variables: VariableSet(Arc::new(Mutex::new(variables))),
+            condition,
+        })
+    }
+
+    async fn build_procedure_tree(
+        &self,
+        id: RecordId,
+        package: &Package,
+        mappings: &HashMap<u8, VariableId>,
+    ) -> Option<Box<dyn Behavior>> {
+        let tree = package.procedure_tree.as_ref()?;
+        if tree.0.nodes.is_empty() {
+            return None;
+        }
+
+        let mut conditions = Vec::new();
+        for (index, node) in tree.0.nodes.iter().enumerate() {
+            let condition = self
+                .conditions
+                .compile(id, index, &node.conditions.conditions)
+                .await;
+            conditions.push(condition);
+        }
+
+        Some(build_procedure_tree_recursive(
+            &tree.0.nodes,
+            &conditions,
+            mappings,
+            0,
+        ))
+    }
+}
+
+fn build_procedure_tree_recursive(
+    nodes: &[PackageTreeNode],
+    conditions: &[CompiledCondition],
+    mappings: &HashMap<u8, VariableId>,
+    index: usize,
+) -> Box<dyn Behavior> {
+    let node = &nodes[index];
+    let condition = &conditions[index];
+
+    let node: Box<dyn Behavior> = match &node.behavior {
+        PackageTreeBehavior::Procedure { procedure, inputs } => {
+            let inputs = inputs.iter().map(|index| mappings.get(index).copied());
+
+            match procedure {
+                PackageProcedureId::UseWeapon => Box::new(UseWeapon::load(inputs)),
+                PackageProcedureId::Travel => Box::new(Travel::load(inputs)),
+                PackageProcedureId::Sit => Box::new(Sit::load(inputs)),
+                PackageProcedureId::Wait => Box::new(Wait::load(inputs)),
+                PackageProcedureId::UnlockDoors => Box::new(UnlockDoors::load(inputs)),
+                PackageProcedureId::Eat => Box::new(Eat::load(inputs)),
+                PackageProcedureId::Sandbox => Box::new(Sandbox::load(inputs)),
+                x => todo!("{:?}", x),
+            }
+        }
+        PackageTreeBehavior::Sequence { children } => {
+            let children = children
+                .iter()
+                .map(|index| build_procedure_tree_recursive(nodes, conditions, mappings, *index))
+                .collect();
+
+            Box::new(Sequence::new(children))
+        }
+        PackageTreeBehavior::Simultaneous { children } => {
+            let children = children
+                .iter()
+                .map(|index| build_procedure_tree_recursive(nodes, conditions, mappings, *index))
+                .collect();
+
+            Box::new(Simultaneous::new(children))
+        }
+        PackageTreeBehavior::Stacked { children } => {
+            let children = children
+                .iter()
+                .map(|index| build_procedure_tree_recursive(nodes, conditions, mappings, *index))
+                .collect();
+
+            Box::new(Stacked::new(children))
+        }
+        _ => todo!(),
+    };
+
+    if !condition.is_empty() {
+        Box::new(Conditional::new(node, condition.clone()))
+    } else {
+        node
+    }
+}
+
+trait Procedure {
+    fn load<T>(inputs: T) -> Self
+    where
+        T: Iterator<Item = Option<VariableId>>;
+}
+
+#[derive(Clone, Debug)]
+enum Value {
+    Bool(bool),
+    I32(i32),
+    F32(f32),
+    Location(LocationValue),
+    Target(TargetValue),
+}
+
+#[derive(Clone, Debug)]
+enum LocationValue {
+    /// The location of this specific reference.
+    Reference { target: RecordId, radius: f32 },
+    /// Any point within the cell.
+    Cell { cell: RecordId },
+    /// Near the editor location of this reference.
+    EditorLocation { radius: f32 },
+}
+
+#[derive(Clone, Debug)]
+enum TargetValue {
+    Reference { target: RecordId },
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+struct VariableId(usize);
+
+#[derive(Debug)]
+pub struct PackageBehavior {
+    tree: Option<Box<dyn Behavior>>,
+    variables: VariableSet,
+    pub condition: CompiledCondition,
+}
+
+impl Behavior for PackageBehavior {
+    fn is_valid(&mut self, ctx: &mut Context<'_>) -> bool {
+        self.condition
+            .eval_entity(ctx.executor, ctx.world, ctx.tx_events, ctx.entity, None)
+    }
+
+    fn start(&mut self, ctx: &mut Context<'_>) {
+        ctx.set_data(self.variables.clone());
+
+        if let Some(inner) = &mut self.tree {
+            inner.start(ctx);
+        }
+    }
+
+    fn update(&mut self, ctx: &mut Context<'_>) -> Status {
+        ctx.set_data(self.variables.clone());
+
+        if let Some(inner) = &mut self.tree {
+            inner.update(ctx)
+        } else {
+            Status::Success
+        }
+    }
+
+    fn finish(&mut self, ctx: &mut Context<'_>) {
+        ctx.set_data(self.variables.clone());
+
+        if let Some(inner) = &mut self.tree {
+            inner.finish(ctx);
+        }
+    }
+}
+
+#[derive(Debug)]
+struct Conditional {
+    inner: Box<dyn Behavior>,
+    condition: CompiledCondition,
+    started: bool,
+}
+
+impl Conditional {
+    fn new(inner: Box<dyn Behavior>, condition: CompiledCondition) -> Self {
+        Self {
+            inner,
+            condition,
+            started: false,
+        }
+    }
+}
+
+impl Behavior for Conditional {
+    fn is_valid(&mut self, ctx: &mut Context<'_>) -> bool {
+        self.condition
+            .eval_entity(ctx.executor, ctx.world, ctx.tx_events, ctx.entity, None)
+    }
+
+    fn start(&mut self, ctx: &mut Context<'_>) {
+        if self.is_valid(ctx) {
+            self.inner.start(ctx);
+            self.started = false;
+        }
+    }
+
+    fn update(&mut self, ctx: &mut Context<'_>) -> Status {
+        self.inner.update(ctx)
+    }
+
+    fn finish(&mut self, ctx: &mut Context<'_>) {
+        if self.started {
+            self.started = false;
+            self.inner.finish(ctx);
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+struct VariableSet(Arc<Mutex<Vec<Value>>>);
+
+impl VariableSet {
+    pub fn get(&self, var: VariableId) -> Value {
+        let locked = self.0.lock();
+        locked[var.0].clone()
+    }
+
+    pub fn set(&self, var: VariableId, value: Value) {
+        let mut locked = self.0.lock();
+        locked[var.0] = value;
+    }
+}

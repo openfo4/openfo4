@@ -32,7 +32,6 @@ use openfo4_tracing::trace_span;
 use parking_lot::Mutex;
 
 use crate::TaskPoolSet;
-use crate::assets::animation::AnimationSet;
 use crate::assets::init_asset_loader;
 use crate::cell::CellId;
 use crate::components::{Camera, NiTransform, Player, WorldSpace};
@@ -173,6 +172,7 @@ impl GameState {
         let door = DoorSystem::new(pool.deferred.clone(), level.loader().clone());
 
         let animation = AnimationSystem::new(&loader, &conditions).await;
+        let ai = AiSystem::new(loader.clone(), conditions, pool.deferred.clone());
 
         Self {
             weather: WeatherSystem::new(loader.clone(), &asset_loader, &shared).await,
@@ -195,12 +195,12 @@ impl GameState {
             executor,
             quests,
             globals,
-            ai: AiSystem::default(),
             real_time_elapsed: Duration::ZERO,
             transform_hierarchy_cache: TransformHierarchyCache::default(),
             door,
             audio,
             time: Time::new(),
+            ai,
         }
     }
 
@@ -317,7 +317,8 @@ impl GameState {
 
         update_player_looking_at_target(&mut self.world, &self.physics);
 
-        self.ai.update(&mut self.world, &mut self.event_bus);
+        self.ai
+            .update(&mut self.world, &mut self.event_bus, &mut self.executor);
 
         systems::hierarchy::compute_global_transform(
             &mut self.world,
