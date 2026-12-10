@@ -47,7 +47,7 @@ pub struct Package {
 
 #[derive(Copy, Clone, Debug, BinaryStruct)]
 pub struct PackageData {
-    pub flags: u32,
+    pub flags: PackageFlags,
     pub ty: PackageType,
     pub interrupt_override: PackageInterruptOverride,
     /// The preferred movement speed mode while executing this [`Package`]
@@ -56,6 +56,27 @@ pub struct PackageData {
     pub interrupt_flags: u16,
     _pad1: u16,
 }
+
+bitflags! {
+    #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash)]
+    pub struct PackageFlags: u32 {
+        const OFFERS_SERVICES = 1 << 0;
+        const MUST_COMPLETE = 1 << 2;
+        const MAINTAIN_SPEED_AT_GOAL = 1 << 3;
+        const TREAT_AS_PLAYER_FOLLOWER = 1 << 4;
+        const UNLOCK_DOORS_AT_PACKAGE_START = 1 << 6;
+        const UNLOCK_DOORS_AT_PACKAGE_END = 1 << 7;
+        const CONTINUE_IF_PC_NEAR = 1 << 9;
+        const ONCE_PER_DAY = 1 << 10;
+        const ALWAYS_SNEAK = 1 << 17;
+        const ALWAYS_SWIM = 1 << 18;
+        const IGNORE_COMBAT = 1 << 20;
+        const WEAPONS_UNEQUIPPED = 1 << 21;
+        const WEAPON_DRAWN = 1 << 23;
+    }
+}
+
+impl_decode_bitflags!(PackageFlags: u32);
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, BinaryStruct)]
 #[primitive(u8)]
@@ -298,14 +319,16 @@ pub enum PackageDataLocationValue {
     NearPackageStartLocation([u8; 4]),
     NearEditorLocation([u8; 4]),
     ObjectId(FormId),
-    ObjectType(u32),
-    Keyword(FormId),
+    ObjectType(ObjectType),
+    NearLinkedReference(FormId),
     RefAlias(u32),
     LocationAlias(u32),
     InterruptData(u32),
     PackageDataTarget(u32),
     RefCollectionAlias(u32),
-    Unknown,
+    Self_,
+    EditorLocationCell,
+    PackageLocation,
 }
 
 impl Decode for PackageDataLocationValue {
@@ -323,13 +346,13 @@ impl Decode for PackageDataLocationValue {
             ObjectId = 4,
             ObjectType = 5,
             Keyword = 6,
-            Unknown7 = 7,
+            PackageLocation = 7,
             RefAlias = 8,
             LocationAlias = 9,
             InterruptData = 10,
             PackageDataTarget = 11,
-            Unknown12 = 12,
-            Unknown13 = 13,
+            Self_ = 12,
+            EditorLocationCell = 13,
             RefCollectionAlias = 14,
         }
 
@@ -356,16 +379,16 @@ impl Decode for PackageDataLocationValue {
                 Ok(Self::ObjectId(value))
             }
             PackageDataLocationType::ObjectType => {
-                let value = u32::decode(buf)?;
+                let value = ObjectType::decode(buf)?;
                 Ok(Self::ObjectType(value))
             }
             PackageDataLocationType::Keyword => {
                 let value = FormId::decode(buf)?;
-                Ok(Self::Keyword(value))
+                Ok(Self::NearLinkedReference(value))
             }
-            PackageDataLocationType::Unknown7 => {
+            PackageDataLocationType::PackageLocation => {
                 <[u8; 4]>::decode(buf)?;
-                Ok(Self::Unknown)
+                Ok(Self::PackageLocation)
             }
             PackageDataLocationType::RefAlias => {
                 let value = u32::decode(buf)?;
@@ -383,9 +406,13 @@ impl Decode for PackageDataLocationValue {
                 let value = u32::decode(buf)?;
                 Ok(Self::InterruptData(value))
             }
-            PackageDataLocationType::Unknown12 | PackageDataLocationType::Unknown13 => {
+            PackageDataLocationType::Self_ => {
                 <[u8; 4]>::decode(buf)?;
-                Ok(Self::Unknown)
+                Ok(Self::Self_)
+            }
+            PackageDataLocationType::EditorLocationCell => {
+                <[u8; 4]>::decode(buf)?;
+                Ok(Self::EditorLocationCell)
             }
             PackageDataLocationType::RefCollectionAlias => {
                 let value = u32::decode(buf)?;
@@ -405,7 +432,7 @@ pub struct PackageTargetData {
 pub enum PackageTargetDataValue {
     SpecificReference(FormId),
     ObjectId(FormId),
-    ObjectType(u32),
+    ObjectType(ObjectType),
     /// Keyword
     LinkedReference(FormId),
     RefAlias(u32),
@@ -445,7 +472,7 @@ impl Decode for PackageTargetDataValue {
                 Ok(Self::ObjectId(value))
             }
             PackageTargetDataType::ObjectType => {
-                let value = u32::decode(buf)?;
+                let value = ObjectType::decode(buf)?;
                 Ok(Self::ObjectType(value))
             }
             PackageTargetDataType::LinkedReference => {
@@ -474,6 +501,41 @@ impl Decode for PackageTargetDataValue {
             }
         }
     }
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, BinaryStruct)]
+#[primitive(u32)]
+pub enum ObjectType {
+    None = 0,
+    Activators = 1,
+    Armor = 2,
+    Books = 3,
+    Containers = 4,
+    Doors = 5,
+    Ingredients = 6,
+    Lights = 7,
+    Miscellaneous = 8,
+    Flora = 9,
+    Furniture = 10,
+    WeaponsAny = 11,
+    Ammo = 12,
+    Keys = 13,
+    Alchemy = 14,
+    Food = 15,
+    Clothing = 16,
+    AllWearable = 17,
+    WeaponsNone = 18,
+    WeaponsMelee = 19,
+    WeaponsRanged = 20,
+    SpellsAny = 21,
+    SpellsRangeTarget = 22,
+    SpellsRangeTouch = 23,
+    SpellsRangeSelf = 24,
+    ActorsAny = 25,
+    FurnitureBeds = 26,
+    FurnitureChairs = 27,
+    Shouts = 28,
+    HeadtrackMarkers = 29,
 }
 
 #[derive(Clone, Debug, Record)]
