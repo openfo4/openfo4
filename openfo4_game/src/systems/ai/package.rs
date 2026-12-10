@@ -13,7 +13,7 @@ use hashbrown::HashMap;
 use openfo4_common::components::Transform;
 use openfo4_core::record::RecordId;
 use openfo4_esp::records::package::{
-    Package, PackageDataInputValue, PackageDataLocationValue, PackageProcedureId,
+    Package, PackageDataInputValue, PackageDataLocationValue, PackageFlags, PackageProcedureId,
     PackageTargetDataValue, PackageTreeBehavior, PackageTreeNode,
 };
 use openfo4_esp::{RecordData, RecordKind};
@@ -34,6 +34,7 @@ use crate::systems::ai::package::travel::Travel;
 use crate::systems::ai::package::unlock_doors::UnlockDoors;
 use crate::systems::ai::package::use_weapon::UseWeapon;
 use crate::systems::ai::package::wait::Wait;
+use crate::systems::ai::shared::weapon::{DrawWeapon, EquipWeapon};
 use crate::systems::ai::{Behavior, Context, Status};
 use crate::systems::conditions::{CompiledCondition, ConditionCompiler};
 
@@ -55,6 +56,7 @@ impl PackageLoader {
         let mut values = HashMap::new();
 
         let mut conditions = Vec::new();
+        let mut flags = PackageBehaviorFlags::default();
 
         while let Some(id) = next_package.take() {
             let record = self.esp.lookup(Some(RecordKind::Package), id).await?;
@@ -62,6 +64,9 @@ impl PackageLoader {
             let RecordData::Package(package) = record.local.data else {
                 todo!();
             };
+
+            flags.equip_weapon |= package.data.flags.contains(PackageFlags::WEAPON_DRAWN);
+            flags.draw_weapon |= package.data.flags.contains(PackageFlags::WEAPON_DRAWN);
 
             let template = match package.counter {
                 Some(c) if !c.package_template.is_null() => Some(c.package_template),
@@ -95,6 +100,11 @@ impl PackageLoader {
                             PackageDataLocationValue::NearEditorLocation(_) => {
                                 Value::Location(LocationValue::EditorLocation { radius })
                             }
+                            PackageDataLocationValue::NearLinkedReference(keyword) => {
+                                let keyword = (keyword.is_null())
+                                    .then(|| self.esp.resolve_form(keyword, id).unwrap());
+                                Value::Location(LocationValue::LinkedReference { keyword, radius })
+                            }
                             x => todo!("{:?}", x),
                         }
                     }
@@ -103,6 +113,12 @@ impl PackageLoader {
                             let target = self.esp.resolve_form(target, id).unwrap();
                             Value::Target(TargetValue::Reference { target })
                         }
+                        PackageTargetDataValue::LinkedReference(keyword) => {
+                            let keyword = (!keyword.is_null())
+                                .then(|| self.esp.resolve_form(keyword, id).unwrap());
+                            Value::Target(TargetValue::LinkedRef { keyword })
+                        }
+                        PackageTargetDataValue::Self_ => Value::Target(TargetValue::SelfActor),
                         x => todo!("{:?}", x),
                     },
                     PackageDataInputValue::TargetSelector(selector) => match selector.value {
@@ -110,6 +126,11 @@ impl PackageLoader {
                             // TODO
                             Value::Bool(false)
                         }
+                        PackageTargetDataValue::ObjectId(target) => {
+                            let target = self.esp.resolve_form(target, id).unwrap();
+                            Value::Target(TargetValue::Reference { target })
+                        }
+                        PackageTargetDataValue::Self_ => Value::Target(TargetValue::SelfActor),
                         x => todo!("{:?}", x),
                     },
                     x => todo!("{:?}", x),
@@ -153,6 +174,7 @@ impl PackageLoader {
             tree,
             variables: VariableSet(Arc::new(Mutex::new(variables))),
             condition,
+            general: GeneralBehaviors::new(flags),
         })
     }
 
@@ -282,6 +304,10 @@ enum LocationValue {
     Cell { cell: RecordId },
     /// Near the editor location of this reference.
     EditorLocation { radius: f32 },
+    LinkedReference {
+        keyword: Option<RecordId>,
+        radius: f32,
+    },
 }
 
 impl LocationValue {
@@ -331,6 +357,7 @@ impl LocationValue {
                     Some(Location::Static(transform.into()))
                 })
             }
+            _ => return None,
             x => todo!("{:?}", x),
         };
 
@@ -346,6 +373,8 @@ enum Location {
 #[derive(Clone, Debug)]
 enum TargetValue {
     Reference { target: RecordId },
+    LinkedRef { keyword: Option<RecordId> },
+    SelfActor,
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
@@ -356,6 +385,7 @@ pub struct PackageBehavior {
     tree: Option<Box<dyn Behavior>>,
     variables: VariableSet,
     pub condition: CompiledCondition,
+    general: GeneralBehaviors,
 }
 
 impl Behavior for PackageBehavior {
@@ -369,6 +399,8 @@ impl Behavior for PackageBehavior {
 
         ctx.set_data(self.variables.clone());
 
+        self.general.start(ctx);
+
         if let Some(inner) = &mut self.tree {
             inner.start(ctx);
         }
@@ -378,6 +410,8 @@ impl Behavior for PackageBehavior {
         let _span = trace_span!("PackageBehavior::update").entered();
 
         ctx.set_data(self.variables.clone());
+
+        self.general.update(ctx);
 
         if let Some(inner) = &mut self.tree {
             inner.update(ctx)
@@ -390,6 +424,8 @@ impl Behavior for PackageBehavior {
         let _span = trace_span!("PackageBehavior::finish").entered();
 
         ctx.set_data(self.variables.clone());
+
+        self.general.finish(ctx);
 
         if let Some(inner) = &mut self.tree {
             inner.finish(ctx);
@@ -451,5 +487,81 @@ impl VariableSet {
     pub fn set(&self, var: VariableId, value: Value) {
         let mut locked = self.0.lock();
         locked[var.0] = value;
+    }
+}
+
+#[derive(Copy, Clone, Debug, Default)]
+struct PackageBehaviorFlags {
+    equip_weapon: bool,
+    draw_weapon: bool,
+}
+
+#[derive(Debug)]
+struct GeneralBehaviors {
+    flags: PackageBehaviorFlags,
+    equip_weapon: Option<EquipWeapon>,
+    draw_weapon: Option<DrawWeapon>,
+}
+
+impl GeneralBehaviors {
+    fn new(flags: PackageBehaviorFlags) -> Self {
+        Self {
+            flags,
+            equip_weapon: None,
+            draw_weapon: None,
+        }
+    }
+
+    fn reset(&mut self) {
+        if self.flags.equip_weapon {
+            self.equip_weapon = Some(EquipWeapon::new());
+        }
+
+        if self.flags.draw_weapon {
+            self.draw_weapon = Some(DrawWeapon::new());
+        }
+    }
+}
+
+impl Behavior for GeneralBehaviors {
+    fn start(&mut self, ctx: &mut Context<'_>) {
+        self.finish(ctx);
+        self.reset();
+
+        if let Some(bh) = &mut self.equip_weapon {
+            bh.start(ctx);
+        }
+
+        if let Some(bh) = &mut self.draw_weapon {
+            bh.start(ctx);
+        }
+    }
+
+    fn update(&mut self, ctx: &mut Context<'_>) -> Status {
+        if let Some(bh) = &mut self.equip_weapon
+            && bh.update(ctx) != Status::Running
+        {
+            bh.finish(ctx);
+            self.equip_weapon = None;
+        }
+
+        if let Some(bh) = &mut self.draw_weapon
+            && bh.update(ctx) != Status::Running
+        {
+            bh.finish(ctx);
+            self.draw_weapon = None;
+        }
+
+        Status::Running
+    }
+
+    fn finish(&mut self, ctx: &mut Context<'_>) {
+        if let Some(mut bh) = self.equip_weapon.take() {
+            bh.finish(ctx);
+        }
+
+        if let Some(mut bh) = self.draw_weapon.take() {
+            bh.finish(ctx);
+        }
     }
 }

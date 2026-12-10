@@ -1,6 +1,7 @@
 mod combat;
 mod movement;
 mod package;
+mod shared;
 
 use std::any::{Any, TypeId};
 use std::rc::Rc;
