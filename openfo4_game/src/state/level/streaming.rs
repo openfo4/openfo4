@@ -19,7 +19,10 @@ use parking_lot::Mutex;
 use crate::cell::CellId;
 use crate::components::{ActiveMarker, NiTransform, Root, WorldSpace};
 use crate::config;
-use crate::state::level::loader::{CustomRecordInfo, EntityLoader, EntityRef};
+use crate::save::LivenessState;
+use crate::state::level::loader::{
+    CustomRecordInfo, EntityLoader, EntityRef, RecordOrObjectId, RecordSource,
+};
 use crate::state::level::partial::{LodLevel, PartialEntityFlags};
 use crate::state::level::{CellKey, CellState, INTERIOR_CELL, LoaderState, Streamer};
 
@@ -275,6 +278,8 @@ async fn load_cell(
         cell_id = CellId::new(grid.x, grid.y);
     }
 
+    let cell_state = state.db.cell_state(worldspace, cell_id);
+
     let mut records = state
         .esp_loader
         .children(RecordChildren::TemporaryEntities, cell_form)
@@ -295,8 +300,35 @@ async fn load_cell(
         records.push(record);
     }
 
+    let mut saved_static = HashMap::new();
+    let mut saved_dynamic = Vec::new();
+    for object in state.db.objects_by_cell(worldspace, cell_id) {
+        match object.record {
+            Some(id) => {
+                // If this object originally was placed in another cell we need
+                // to manually load the record.
+                if object.worldspace != worldspace || object.cell != cell_id {
+                    let record = state.esp_loader.lookup(None, id).await.unwrap();
+                    records.push(record);
+                }
+
+                saved_static.insert(id, object);
+            }
+            None => saved_dynamic.push(object),
+        }
+    }
+
+    let mut visited = HashSet::new();
+
     let tasks = FuturesUnordered::new();
     for record in records {
+        // Protect against a broken ESP file yielding two records with the same ID.
+        // In practice this is unlikely to happen, but would completely break all
+        // following logic.
+        if !visited.insert(record.id) {
+            continue;
+        }
+
         // Skip loading these if we're loading distant objects,
         // they are either too inconsenquential or too expensive
         // to have loaded at long distance.
@@ -312,6 +344,17 @@ async fn load_cell(
             continue;
         }
 
+        // The record no longer exists in the cell where it was spawned in
+        // the editor.
+        if cell_state.liveness(record.id) != LivenessState::Live {
+            continue;
+        }
+
+        let (id, saved) = match saved_static.remove(&record.id) {
+            Some(object) => (RecordOrObjectId::Both(object.id, record.id), Some(object)),
+            None => (RecordOrObjectId::Record(record.id), None),
+        };
+
         let pool = state.pool.clone();
         let loader = Arc::clone(&loader);
         let task = pool.spawn(async move {
@@ -321,11 +364,37 @@ async fn load_cell(
             };
 
             loader
-                .load_custom(record.id, mode.flags(), || {
+                .load_custom(id, mode.flags(), || {
                     std::future::ready(CustomRecordInfo {
-                        record,
                         worldspace,
                         cell: cell_id,
+                        saved,
+                        source: RecordSource::Static(record),
+                    })
+                })
+                .await
+                .unwrap()
+        });
+
+        tasks.push(task);
+    }
+
+    for saved in saved_dynamic {
+        let pool = state.pool.clone();
+        let loader = Arc::clone(&loader);
+        let task = pool.spawn(async move {
+            let worldspace = WorldSpace {
+                record: worldspace,
+                is_interior,
+            };
+
+            loader
+                .load_custom(RecordOrObjectId::Object(saved.id), mode.flags(), || {
+                    std::future::ready(CustomRecordInfo {
+                        worldspace,
+                        cell: cell_id,
+                        source: RecordSource::Dynamic(saved.base),
+                        saved: Some(saved),
                     })
                 })
                 .await

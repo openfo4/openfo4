@@ -9,6 +9,7 @@ pub mod config;
 pub mod events;
 pub mod loader;
 pub mod render;
+pub mod save;
 pub mod shared;
 pub mod state;
 pub mod systems;

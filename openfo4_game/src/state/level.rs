@@ -16,6 +16,7 @@ use glam::{Vec2, Vec3};
 use hashbrown::HashMap;
 use openfo4_asset::AssetLoader;
 use openfo4_common::collections::slab::{Slab, define_slab_key};
+use openfo4_common::components::Transform;
 use openfo4_core::WorldExt;
 use openfo4_core::ecs::{Entity, World};
 use openfo4_core::events::EventBus;
@@ -27,9 +28,9 @@ use openfo4_tracing::trace_span;
 use parking_lot::{Mutex, RwLock};
 
 use crate::cell::CellId;
-use crate::components::{BaseObject, NiTransform, WorldSpace};
-use crate::config;
+use crate::components::{BaseObject, EditorLocation, NiTransform, PlacedReference, WorldSpace};
 use crate::loader::FileLoader;
+use crate::save::{LivenessState, ObjectId, SaveDriver};
 use crate::shared::SharedState;
 use crate::state::esp::{self};
 use crate::state::level::data_ext::RecordDataExt;
@@ -41,6 +42,7 @@ use crate::state::terrain::TerrainManager;
 use crate::systems::global::GlobalProperties;
 use crate::systems::scripting::ScriptEntities;
 use crate::systems::scripting::loader::ScriptLoader;
+use crate::{config, save};
 
 use super::esp::EspLoader;
 
@@ -66,6 +68,7 @@ impl Level {
         shared: Arc<SharedState>,
         script_loader: &Arc<ScriptLoader>,
         config: config::Streaming,
+        db: Arc<dyn SaveDriver>,
     ) -> Self {
         let terrain_manager = TerrainManager::new(shared.entities.clone());
 
@@ -83,6 +86,7 @@ impl Level {
             file_loader: file_loader.clone(),
             shared: shared.clone(),
             entities: Mutex::default(),
+            db,
         });
 
         let loader = Arc::new(EntityLoader::new(state.clone()));
@@ -165,6 +169,17 @@ impl Level {
                     debug_assert_eq!(state.ref_count, 0);
 
                     if let Some(entity) = state.entity {
+                        let obj_id = state
+                            .object
+                            .unwrap_or_else(|| self.loader.state.db.allocate_object_id());
+
+                        // FIXME: This calls arbitrary `SaveDriver` code, which might be expensive.
+                        // We should perform this operation asynchronously and not block the simulation
+                        // thread here.
+                        // Doing so we MUST be very careful, as another thread may already reload the
+                        // object state before we have synced it to the `SaveDriver`.
+                        save_object(world, entity, &self.loader.state.db, obj_id);
+
                         if let Ok(base) = world.get::<&BaseObject>(entity) {
                             let mut actor_base = globals.actor_base.lock();
                             if let Some(info) = actor_base.get_mut(&base.record) {
@@ -175,6 +190,41 @@ impl Level {
                         world.despawn_recursive(entity);
                     }
                 }
+            }
+        }
+    }
+
+    pub fn save_all(&mut self, world: &World) {
+        let mut entities = self.loader.state.entities.lock();
+
+        for (record, transform, worldspace, origin) in world
+            .query::<(&PlacedReference, &Transform, &WorldSpace, &EditorLocation)>()
+            .iter()
+        {
+            let cell = CellId::from(NiTransform::from(*transform));
+            let state = if worldspace.record != origin.worldspace.record || cell != origin.cell {
+                LivenessState::Displaced
+            } else {
+                LivenessState::Live
+            };
+
+            self.loader.state.db.set_liveness(
+                origin.worldspace.record,
+                origin.cell,
+                record.0,
+                state,
+            );
+        }
+
+        for (_, state) in &mut entities.entities {
+            if let Some(entity) = state.entity {
+                let obj_id = state
+                    .object
+                    .unwrap_or_else(|| self.loader.state.db.allocate_object_id());
+                state.object = Some(obj_id);
+
+                // FIXME: Same comment as in `Event::Despawn` applies.
+                save_object(world, entity, &self.loader.state.db, obj_id);
             }
         }
     }
@@ -199,6 +249,7 @@ struct LoaderState {
     worldspaces: RwLock<HashMap<RecordId, WorldspaceState>>,
     persistent: PersistentRecordStore,
     entities: Mutex<Entities>,
+    db: Arc<dyn SaveDriver>,
 }
 
 impl LoaderState {
@@ -359,6 +410,7 @@ define_slab_key! {
 struct Entities {
     entities: Slab<TransientEntityId, EntityState>,
     records: HashMap<RecordId, TransientEntityId>,
+    objects: HashMap<ObjectId, TransientEntityId>,
 }
 
 #[derive(Debug)]
@@ -368,4 +420,27 @@ struct EntityState {
     ref_count: usize,
     loading: Slab<usize, (PartialEntityFlags, event_listener::Event)>,
     record: Option<RecordId>,
+    object: Option<ObjectId>,
+}
+
+fn save_object(world: &World, entity: Entity, db: &Arc<dyn SaveDriver>, id: ObjectId) {
+    // Terrain will have no base object.
+    let Ok(base) = world.get::<&BaseObject>(entity) else {
+        return;
+    };
+
+    let transform = *world.get::<&Transform>(entity).unwrap();
+    let worldspace = *world.get::<&WorldSpace>(entity).unwrap();
+    let cell = CellId::from(NiTransform::from(transform));
+
+    let record = world.get::<&PlacedReference>(entity).map(|v| v.0).ok();
+
+    db.set_object(save::Object {
+        id,
+        worldspace: worldspace.record,
+        cell,
+        record,
+        transform: Some(transform),
+        base: base.record,
+    });
 }

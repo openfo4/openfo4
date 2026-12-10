@@ -10,6 +10,7 @@ use openfo4_core::record::RecordId;
 
 use crate::cell::CellId;
 use crate::components::{NiTransform, WorldSpace};
+use crate::save::{self, ObjectId};
 use crate::state::esp::GlobalRecord;
 use crate::state::level::data_ext::RecordDataExt;
 use crate::state::level::partial::PartialEntityFlags;
@@ -56,6 +57,7 @@ impl EntityLoader {
                 ref_count: 1,
                 loading,
                 record: None,
+                object: None,
             });
 
             self.state.events.push(Event::Spawn { id, entity, index });
@@ -77,10 +79,16 @@ impl EntityLoader {
     /// that is not the case, the future might never resolve.
     #[tracing::instrument(name = "EntityLoader::load", skip_all)]
     pub async fn load(&self, id: RecordId, flags: PartialEntityFlags) -> Result<EntityRef, ()> {
+        let record = id;
         let worldspace = self.state.worldspace(id).unwrap();
 
+        let (id, saved) = match self.state.db.object_by_record(id) {
+            Some(object) => (RecordOrObjectId::Both(object.id, id), Some(object)),
+            None => (RecordOrObjectId::Record(id), None),
+        };
+
         self.load_custom(id, flags, async move || {
-            let record = self.state.esp_loader.lookup(None, id).await.unwrap();
+            let record = self.state.esp_loader.lookup(None, record).await.unwrap();
             let position = record.local.data.position().unwrap_or_default();
             let translation = Vec3::new(
                 position.position_x,
@@ -90,9 +98,10 @@ impl EntityLoader {
             let cell = CellId::from(NiTransform::from_translation(translation));
 
             CustomRecordInfo {
-                record,
                 worldspace,
                 cell,
+                saved,
+                source: RecordSource::Static(record),
             }
         })
         .await
@@ -117,9 +126,13 @@ impl EntityLoader {
         })))
     }
 
+    /// Loads the entity with the given id.
+    ///
+    /// If the entity is not fully loaded, the custom closure `F` will be used to perform the
+    /// actual IO part of the loading operation.
     pub(super) async fn load_custom<F, Fut>(
         &self,
-        id: RecordId,
+        id: RecordOrObjectId,
         flags: PartialEntityFlags,
         get_record: F,
     ) -> Result<EntityRef, ()>
@@ -134,15 +147,33 @@ impl EntityLoader {
         {
             let entities = &mut *self.state.entities.lock();
 
-            eid = *entities.records.entry(id).or_insert_with(|| {
+            let cur_id = match id {
+                RecordOrObjectId::Both(object, record) => entities
+                    .objects
+                    .get(&object)
+                    .or_else(|| entities.records.get(&record)),
+                RecordOrObjectId::Object(object) => entities.objects.get(&object),
+                RecordOrObjectId::Record(record) => entities.records.get(&record),
+            };
+
+            eid = cur_id.copied().unwrap_or_else(|| {
                 entities.entities.insert(EntityState {
                     flags: PartialEntityFlagCounts::default(),
                     entity: None,
                     ref_count: 0,
                     loading: Slab::new(),
-                    record: Some(id),
+                    record: id.record(),
+                    object: id.object(),
                 })
             });
+
+            if let Some(id) = id.object() {
+                entities.objects.insert(id, eid);
+            }
+
+            if let Some(id) = id.record() {
+                entities.records.insert(id, eid);
+            }
 
             let state = entities.entities.get_mut(eid).unwrap();
 
@@ -188,13 +219,22 @@ impl EntityLoader {
             let info = get_record().await;
 
             let ctx = LoadContext::new(info.cell, &self.state);
-            let mut entity = SpawnEntity::load(&ctx, &info.record, flags)
-                .await
-                .unwrap_or_else(|| {
-                    SpawnEntity::null(info.record.local.data.position().unwrap_or_default())
-                });
+            let mut entity = match info.source {
+                RecordSource::Static(record) => {
+                    SpawnEntity::load(&ctx, &record, info.saved.as_ref(), flags)
+                        .await
+                        .unwrap_or_else(|| {
+                            SpawnEntity::null(record.local.data.position().unwrap_or_default())
+                        })
+                }
+                RecordSource::Dynamic(base) => {
+                    let base = self.state.esp_loader.lookup(None, base).await.unwrap();
+                    SpawnEntity::load_base(&ctx, &base, flags).await.unwrap()
+                }
+            };
+
             entity.worldspace = Some(info.worldspace);
-            entity.form = Some(id);
+            entity.form = id.record();
             self.state.events.push(Event::Spawn {
                 id: eid,
                 entity,
@@ -281,7 +321,7 @@ pub struct SpawnEntityInfo {
 }
 
 fn discard_entity_ref(id: TransientEntityId, flags: PartialEntityFlags, lstate: &LoaderState) {
-    let mut entities = lstate.entities.lock();
+    let entities = &mut *lstate.entities.lock();
     let state = entities.entities.get_mut(id).unwrap();
 
     state.ref_count -= 1;
@@ -290,6 +330,10 @@ fn discard_entity_ref(id: TransientEntityId, flags: PartialEntityFlags, lstate: 
 
         if let Some(record) = state.record {
             entities.records.remove(&record);
+        }
+
+        if let Some(object) = state.object {
+            entities.objects.remove(&object);
         }
 
         return;
@@ -306,7 +350,40 @@ fn discard_entity_ref(id: TransientEntityId, flags: PartialEntityFlags, lstate: 
 
 #[derive(Clone, Debug)]
 pub(super) struct CustomRecordInfo {
-    pub record: GlobalRecord,
     pub worldspace: WorldSpace,
     pub cell: CellId,
+    pub source: RecordSource,
+    pub saved: Option<save::Object>,
+}
+
+#[derive(Clone, Debug)]
+pub(super) enum RecordSource {
+    /// A statically (editor-placed) reference.
+    Static(GlobalRecord),
+    /// A reference dynamically created at runtime.
+    Dynamic(RecordId),
+}
+
+pub(super) enum RecordOrObjectId {
+    Both(ObjectId, RecordId),
+    Record(RecordId),
+    Object(ObjectId),
+}
+
+impl RecordOrObjectId {
+    fn object(&self) -> Option<ObjectId> {
+        match self {
+            Self::Both(id, _) => Some(*id),
+            Self::Object(id) => Some(*id),
+            Self::Record(_) => None,
+        }
+    }
+
+    fn record(&self) -> Option<RecordId> {
+        match self {
+            Self::Both(_, id) => Some(*id),
+            Self::Record(id) => Some(*id),
+            Self::Object(_) => None,
+        }
+    }
 }

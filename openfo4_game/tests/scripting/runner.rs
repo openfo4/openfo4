@@ -20,13 +20,13 @@ use openfo4_esp::{FormId, Record, RecordData, RecordHeaderFlags};
 use openfo4_game::TaskPoolSet;
 use openfo4_game::config::Config;
 use openfo4_game::loader::FileLoader;
+use openfo4_game::save::MemorySaveDriver;
 use openfo4_game::shared::SharedState;
 use openfo4_game::state::GameState;
 use openfo4_game::state::esp::{EspLoader, EspLoaderBuilder};
 use openfo4_game::systems::scripting::invocations::{EventInvocation, Value};
 use openfo4_game::systems::scripting::loader::{LoadResult, ScriptObject};
 use openfo4_script::runtime::object::ObjectHandle;
-use openfo4_tasks::TaskPool;
 use pscc::Compiler;
 
 pub struct TestRunnerBuilder {
@@ -55,6 +55,16 @@ impl TestRunnerBuilder {
         id
     }
 
+    /// Returns the the worldspace where all records added with [`add_reference_record`] will be
+    /// located.
+    ///
+    /// If [`add_reference_record`] was never call, `None` is returned.
+    ///
+    /// [`add_reference_record`]: Self::add_reference_record
+    pub fn worldspace(&self) -> Option<RecordId> {
+        self.cell
+    }
+
     pub fn build(self) -> TestRunner {
         let entities = Entities::dummy();
         let shared = Arc::new(SharedState { entities });
@@ -65,6 +75,8 @@ impl TestRunnerBuilder {
 
         let audio = AudioManager::new(DefaultBackend::Stub(StubBackend));
 
+        let db = Arc::new(MemorySaveDriver::default());
+
         let game = block_on(GameState::new(
             shared,
             pool,
@@ -72,14 +84,16 @@ impl TestRunnerBuilder {
             loader,
             Config::default(),
             audio,
+            db.clone(),
         ));
 
-        TestRunner { game }
+        TestRunner { game, db }
     }
 }
 
 pub struct TestRunner {
     pub game: GameState,
+    pub db: Arc<MemorySaveDriver>,
 }
 
 impl TestRunner {

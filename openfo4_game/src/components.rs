@@ -8,6 +8,7 @@ use openfo4_core::record::RecordId;
 use openfo4_core::transform::ConvertCoordinateSystem;
 use openfo4_esp::records::PositionRotation;
 
+use crate::cell::CellId;
 use crate::systems::camera::CameraMode;
 use crate::systems::inventory::ItemStack;
 
@@ -232,4 +233,10 @@ pub struct MovementState {
 pub enum Sex {
     Male,
     Female,
+}
+
+#[derive(Copy, Clone, Debug)]
+pub(crate) struct EditorLocation {
+    pub worldspace: WorldSpace,
+    pub cell: CellId,
 }
