@@ -18,12 +18,14 @@ use openfo4_esp::{RecordData, RecordHeaderFlags, RecordKind};
 use openfo4_physics::components::{Collider, RigidBody, collect_collider_children};
 
 use crate::assets::nif::{Instantiate, LoadNifFlags, NIF_TO_METERS, NifKey, NifScene};
+use crate::cell::CellId;
 use crate::components::{
-    ActorMarker, ActorProperties, BaseObject, Disabled, NiTransform, ObjectBounds, ObjectLockData,
-    ObjectLockLevel, ObjectProperties, PlacedItem, PlacedReference, Root, RootParent, Sex,
-    TriggerBox, WorldSpace,
+    ActorMarker, ActorProperties, BaseObject, Disabled, EditorLocation, NiTransform, ObjectBounds,
+    ObjectLockData, ObjectLockLevel, ObjectProperties, PlacedItem, PlacedReference, Root,
+    RootParent, Sex, TriggerBox, WorldSpace,
 };
 use crate::render::RenderObject;
+use crate::save;
 use crate::state::actor::ActorData;
 use crate::state::actor::scene::ActorScene;
 use crate::state::animation::SkeletonAnchors;
@@ -38,7 +40,6 @@ use crate::state::level::terrain::load_land;
 use crate::state::level::{LoadContext, TransientEntityId};
 use crate::state::npc::ObjectKeywords;
 use crate::state::terrain::{TerrainManager, TerrainRegion};
-use crate::systems::ai::EnableAiMarker;
 use crate::systems::door::{Door, DoorState, PortalDoor};
 use crate::systems::equipment::{Equipment, equip_item};
 use crate::systems::global::GlobalProperties;
@@ -267,6 +268,15 @@ impl SpawnEntity {
         }
         if let Some(form) = form {
             world.insert_one(entity, PlacedReference(form)).unwrap();
+            world
+                .insert_one(
+                    entity,
+                    EditorLocation {
+                        worldspace: worldspace.unwrap(),
+                        cell: CellId::from(transform),
+                    },
+                )
+                .unwrap();
         }
 
         if is_actor {
@@ -332,6 +342,7 @@ impl SpawnEntity {
     pub(super) async fn load(
         ctx: &LoadContext<'_>,
         record: &GlobalRecord,
+        saved: Option<&save::Object>,
         mut flags: PartialEntityFlags,
     ) -> Option<Self> {
         // Some objects are always rendered with LOD0.
@@ -665,8 +676,15 @@ impl SpawnEntity {
             None
         };
 
+        let mut transform = NiTransform::from_ni_transform(transform);
+        if let Some(saved) = saved
+            && let Some(t) = saved.transform
+        {
+            transform = t.into();
+        }
+
         Some(SpawnEntity {
-            transform: NiTransform::from_ni_transform(transform),
+            transform,
             scene,
             light: flags.graphics.then_some(light).flatten(),
             light_flicker: flags.graphics.then_some(light_flicker).flatten(),

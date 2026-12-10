@@ -39,6 +39,7 @@ use crate::config::Config;
 use crate::interval::Interval;
 use crate::loader::FileLoader;
 use crate::render::despawn_expired;
+use crate::save::SaveDriver;
 use crate::shared::SharedState;
 use crate::state::anim_starter::AnimationSystem;
 use crate::state::animation::{drive_animations, update_actor_animation_graphs};
@@ -79,9 +80,8 @@ pub const UPS: u32 = 60;
 pub struct GameState {
     pub world: World,
     shared: Arc<SharedState>,
-    level: Level,
+    pub level: Level,
     pub physics: PhysicsPipeline,
-    anim_event: Option<&'static str>,
     asset_loader: AssetLoader,
     pub event_bus: EventBus,
     animation: AnimationSystem,
@@ -109,7 +109,10 @@ impl GameState {
         loader: Arc<EspLoader>,
         config: Config,
         audio: AudioManager,
+        db: impl SaveDriver,
     ) -> Self {
+        let db = Arc::new(db);
+
         let asset_loader = init_asset_loader(&file_loader, &shared.entities);
 
         let global_variables = globals::load_global_variables(&loader).await;
@@ -147,6 +150,7 @@ impl GameState {
             shared.clone(),
             executor.loader(),
             config.streaming,
+            db,
         );
 
         let mut executor = executor.build(globals.clone(), level.loader().clone());
@@ -191,7 +195,6 @@ impl GameState {
             shared,
             level,
             physics: PhysicsPipeline::new(),
-            anim_event: None,
             asset_loader,
             event_bus: EventBus::new(),
             animation,
@@ -408,5 +411,9 @@ impl GameState {
         core::mem::forget(entity);
 
         e
+    }
+
+    pub async fn save(&mut self) {
+        self.level.save_all(&self.world);
     }
 }

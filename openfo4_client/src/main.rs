@@ -29,6 +29,7 @@ use openfo4_game::components::NiTransform;
 use openfo4_game::components::WorldSpace;
 use openfo4_game::config::Config;
 use openfo4_game::loader::FileLoader;
+use openfo4_game::save::MemorySaveDriver;
 use openfo4_game::shared::SharedState;
 use openfo4_game::state::GameState;
 use openfo4_game::state::data;
@@ -204,7 +205,16 @@ async fn create_game(
 
     let audio = AudioManager::new(DefaultBackend::default());
 
-    let mut game = GameState::new(shared, pool, file_loader, loader, config, audio).await;
+    let mut game = GameState::new(
+        shared,
+        pool,
+        file_loader,
+        loader,
+        config,
+        audio,
+        MemorySaveDriver::default(),
+    )
+    .await;
     spawn_player(&mut game).await;
 
     game

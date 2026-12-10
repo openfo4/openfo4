@@ -284,3 +284,49 @@ fn object_reference_reset_keyword_null() {
 
     runner.call(&refr, "ResetKeyword", [Value::Null]);
 }
+
+// #[test]
+// fn object_reference_get_linked_ref() {
+//     let mut builder = TestRunner::builder();
+
+//     let keyword = builder.add_record(Keyword::default());
+//     let item = builder.add_record(MiscObject::default());
+
+//     let linked1 = builder.add_reference_record(PlacedObject::default_with(|obj| {
+//         obj.base_object = item.form;
+//     }));
+
+//     let linked2 = builder.add_reference_record(PlacedObject::default_with(|obj| {
+//         obj.base_object = item.form;
+//     }));
+
+//     let refr = builder.add_reference_record(PlacedObject::default_with(|obj| {
+//         obj.base_object = item.form;
+//         obj.linked_references = Some(Array(vec![
+//             LinkedReference {
+//                 keyword: keyword.form,
+//                 reference: linked1.form,
+//             },
+//             LinkedReference {
+//                 keyword: FormId(0),
+//                 reference: linked2.form,
+//             },
+//         ]))
+//     }));
+
+//     let mut runner = builder.build();
+
+//     let refr = runner.load(refr);
+
+//     let linked1 = runner.load(linked1);
+//     let linked1 = runner.script(&linked1, "ObjectReference");
+
+//     let linked2 = runner.load(linked2);
+//     let linked2 = runner.script(&linked2, "ObjectReference");
+
+//     let keyword = runner.load(keyword);
+//     let keyword = runner.script(&keyword, "Keyword");
+
+//     runner.call_assert(&refr, "GetLinkedRef", [Value::Object(keyword)], linked1);
+//     runner.call_assert(&refr, "GetLinkedRef", [Value::Null], linked2);
+// }
