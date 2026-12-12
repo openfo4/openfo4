@@ -11,7 +11,7 @@ use openfo4_core::record::RecordId;
 use openfo4_esp::records::object_modification::{
     ObjectModificationFunctionType, ObjectModificationProperty, ObjectModificationPropertyType,
 };
-use openfo4_esp::records::{BipedObjectFlags, WeaponDataFlags};
+use openfo4_esp::records::{BipedObjectFlags, WeaponAnimationType, WeaponDataFlags};
 use openfo4_esp::{FormId, RecordData, RecordKind};
 use openfo4_tracing::trace_span;
 use thiserror::Error;
@@ -25,7 +25,7 @@ use crate::state::hardcoded::fallout4::KEYWORD_REMAP_MUZZLE_TO_PROJECTILE_NODE;
 use crate::state::level::items::{LoadItemProps, resolve_item};
 use crate::systems::equipment::{Equipment, EquipmentKey, equip_item};
 use crate::systems::inventory::{
-    AimProps, ItemData, ItemKind, ItemStack, WeaponItemData, WeaponProjectileNode,
+    AimProps, ItemData, ItemKind, ItemStack, WeaponItemData, WeaponProjectileNode, WeaponType,
 };
 use crate::systems::scripting::loader::{ScriptLoader, ScriptObject};
 
@@ -421,6 +421,7 @@ pub async fn load_equipment_item(
 
     let mut equipment_slots = HashSet::new();
     let mut visibility_slots = HashSet::new();
+    let mut weapon_ty = WeaponType::Melee;
 
     let kind = match esp_loader.lookup(None, record).await.unwrap().local.data {
         RecordData::Armor(armor) => {
@@ -546,6 +547,21 @@ pub async fn load_equipment_item(
                 }
             }
 
+            weapon_ty = match weapon.data.animation_type {
+                WeaponAnimationType::HandToHandMelee
+                | WeaponAnimationType::OneHandSword
+                | WeaponAnimationType::OneHandDagger
+                | WeaponAnimationType::OneHandAxe
+                | WeaponAnimationType::OneHandMace
+                | WeaponAnimationType::TwoHandSword
+                | WeaponAnimationType::TwoHandAxe => WeaponType::Melee,
+                WeaponAnimationType::Bow
+                | WeaponAnimationType::Staff
+                | WeaponAnimationType::Gun => WeaponType::Gun,
+                WeaponAnimationType::Grenade => WeaponType::Grenade,
+                WeaponAnimationType::Mine => WeaponType::Mine,
+            };
+
             ItemKind::Weapon
         }
         RecordData::Ammo(ammo) => {
@@ -620,6 +636,7 @@ pub async fn load_equipment_item(
                 ammo: combined_props.weapon_ammo,
                 projectile_node: None,
                 npcs_use_ammo: combined_props.weapon_npcs_use_ammo,
+                ty: weapon_ty,
             })
         }
         ItemKind::Ammo | ItemKind::Misc | ItemKind::Aid | ItemKind::Junk | ItemKind::HeadPart => {

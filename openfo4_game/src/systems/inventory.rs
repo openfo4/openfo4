@@ -186,6 +186,7 @@ pub struct WeaponItemData {
     ///
     /// If `false` NPCs have infinite ammo.
     pub npcs_use_ammo: bool,
+    pub ty: WeaponType,
 }
 
 /// Defines properties for the aiming of guns.
@@ -199,6 +200,14 @@ pub struct AimProps {
     pub cone_of_fire_dec_per_sec: f32,
     /// The idle time (no shots) fired until `cone_of_fire_dec_per_sec` kicks in.
     pub cone_of_fire_dec_delay: Duration,
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+pub enum WeaponType {
+    Melee,
+    Gun,
+    Grenade,
+    Mine,
 }
 
 #[derive(Copy, Clone, Debug)]
