@@ -1,7 +1,8 @@
-use glam::Vec3;
+use glam::{Quat, Vec3};
 use openfo4_ai::navmesh::{Agent, Path};
 use openfo4_common::components::Transform;
 use openfo4_common::math::Ray;
+use openfo4_core::transform::ConvertCoordinateSystem;
 use openfo4_tracing::trace_span;
 
 use crate::components::MovementState;
@@ -141,4 +142,40 @@ enum PathState {
     Moving(Path, usize),
     Reached,
     Failed,
+}
+
+#[derive(Clone, Debug)]
+pub struct LookAt {
+    target: Vec3,
+}
+
+impl LookAt {
+    pub fn new(target: Vec3) -> Self {
+        Self { target }
+    }
+}
+
+impl Behavior for LookAt {
+    fn start(&mut self, _ctx: &mut Context<'_>) {}
+
+    fn update(&mut self, ctx: &mut Context<'_>) -> Status {
+        let (Ok(mut transform), Ok(mut facing_dir)) = (
+            ctx.world.get::<&mut Transform>(ctx.entity),
+            ctx.world.get::<&mut FacingDirection>(ctx.entity),
+        ) else {
+            return Status::Failure;
+        };
+
+        let mut target = self.target;
+
+        facing_dir.0 = transform.looking_at(target, Vec3::Y).rotation;
+
+        target.y = transform.translation.y;
+        transform.rotation =
+            transform.looking_at(target, Vec3::Y).rotation * Quat::IDENTITY.to_opengl();
+
+        Status::Success
+    }
+
+    fn finish(&mut self, _ctx: &mut Context<'_>) {}
 }

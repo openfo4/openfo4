@@ -1,9 +1,20 @@
-use crate::systems::ai::package::{Procedure, VariableId};
+use openfo4_common::components::Transform;
+use openfo4_tasks::Task;
+use openfo4_tracing::trace_span;
+
+use crate::state::level::loader::EntityRef;
+use crate::systems::ai::movement::LookAt;
+use crate::systems::ai::package::{Procedure, Value, VariableId, VariableSet};
+use crate::systems::ai::shared::weapon::{EquipWeapon, SelectWeaponCriteria};
 use crate::systems::ai::{Behavior, Context, Status};
 
 #[derive(Debug)]
 pub struct UseWeapon {
     variables: UseWeaponVariables,
+    equip: Option<EquipWeapon>,
+    status: Status,
+    target: TargetState,
+    mode: Mode,
 }
 
 #[derive(Copy, Clone, Debug)]
@@ -31,13 +42,99 @@ struct UseWeaponVariables {
 }
 
 impl Behavior for UseWeapon {
-    fn start(&mut self, ctx: &mut Context<'_>) {}
+    fn start(&mut self, ctx: &mut Context<'_>) {
+        let _span = trace_span!("UseWeapon::start").entered();
 
-    fn update(&mut self, ctx: &mut Context<'_>) -> Status {
-        todo!()
+        let vars = ctx.data::<VariableSet>();
+
+        let weapon = self.variables.weapon.map(|v| vars.get(v));
+        let target = self.variables.target.map(|v| vars.get(v));
+        let aim_without_firing = self.variables.aim_without_firing.map(|v| vars.get(v));
+
+        let Some(Value::Target(target)) = target else {
+            self.status = Status::Failure;
+            return;
+        };
+
+        let Some(task) = target.load(ctx) else {
+            tracing::error!("failed to select target");
+            self.status = Status::Failure;
+            return;
+        };
+
+        self.target = TargetState::Load(task);
+
+        self.equip = match weapon {
+            Some(Value::Target(weapon)) => {
+                Some(EquipWeapon::new(SelectWeaponCriteria::Target(weapon)))
+            }
+            _ => Some(EquipWeapon::new(SelectWeaponCriteria::HighestDps)),
+        };
+
+        if aim_without_firing.and_then(|v| v.to_bool()) == Some(true) {
+            self.mode = Mode::Aim;
+        } else {
+        }
+
+        self.status = Status::Success;
     }
 
-    fn finish(&mut self, ctx: &mut Context<'_>) {}
+    fn update(&mut self, ctx: &mut Context<'_>) -> Status {
+        let _span = trace_span!("UseWeapon::update").entered();
+
+        if self.status == Status::Failure {
+            return Status::Failure;
+        }
+
+        if let Some(equip) = &mut self.equip {
+            let status = equip.update(ctx);
+            if status == Status::Running {
+                return Status::Running;
+            }
+
+            equip.finish(ctx);
+            self.equip = None;
+            if status == Status::Failure {
+                self.status = Status::Failure;
+                return Status::Failure;
+            }
+        }
+
+        let target = match &mut self.target {
+            TargetState::None => return Status::Failure,
+            TargetState::Load(task) => {
+                let Some(target) = task.get_output() else {
+                    return Status::Running;
+                };
+
+                let Some(target) = target else {
+                    self.status = Status::Failure;
+                    return Status::Failure;
+                };
+
+                self.target = TargetState::Entity(target);
+                return Status::Running;
+            }
+            TargetState::Entity(entity) => entity,
+        };
+
+        let target = *ctx.world.get::<&Transform>(target.entity()).unwrap();
+        let mut look = LookAt::new(target.translation);
+        look.start(ctx);
+
+        if look.update(ctx) != Status::Success {
+            look.finish(ctx);
+            return Status::Running;
+        }
+
+        match self.mode {
+            Mode::Aim => Status::Running,
+        }
+    }
+
+    fn finish(&mut self, _ctx: &mut Context<'_>) {
+        let _span = trace_span!("UseWeapon::finish").entered();
+    }
 }
 
 impl Procedure for UseWeapon {
@@ -89,6 +186,22 @@ impl Procedure for UseWeapon {
                 power_attack_percent,
                 body_location,
             },
+            equip: None,
+            mode: Mode::Aim,
+            status: Status::Success,
+            target: TargetState::None,
         }
     }
+}
+
+#[derive(Copy, Clone, Debug)]
+enum Mode {
+    Aim,
+}
+
+#[derive(Debug)]
+enum TargetState {
+    None,
+    Entity(EntityRef),
+    Load(Task<Option<EntityRef>>),
 }

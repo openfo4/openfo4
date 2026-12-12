@@ -1,5 +1,8 @@
+use openfo4_esp::records::package::ObjectType;
+
+use crate::systems::ai::package::TargetValue;
 use crate::systems::ai::{Behavior, Context, Status};
-use crate::systems::inventory::{EquipItemEvent, Inventory, InventoryKey, ItemData};
+use crate::systems::inventory::{EquipItemEvent, Inventory, InventoryKey, ItemData, WeaponType};
 use crate::systems::{WeaponDrawRequest, WeaponDrawnEvent};
 
 /// Makes the actor equip a weapon.
@@ -10,13 +13,15 @@ use crate::systems::{WeaponDrawRequest, WeaponDrawnEvent};
 pub struct EquipWeapon {
     status: Status,
     wait: Option<InventoryKey>,
+    criteria: SelectWeaponCriteria,
 }
 
 impl EquipWeapon {
-    pub fn new() -> Self {
+    pub fn new(criteria: SelectWeaponCriteria) -> Self {
         Self {
             status: Status::Success,
             wait: None,
+            criteria,
         }
     }
 }
@@ -32,18 +37,43 @@ impl Behavior for EquipWeapon {
         };
 
         let mut best_weapon = None;
-        let mut best_weapon_score = 0;
 
-        for (id, item) in inventory.items() {
-            let ItemData::Weapon(weapon) = &item.data else {
-                continue;
-            };
+        match self.criteria {
+            SelectWeaponCriteria::HighestDps => {
+                let mut best_weapon_score = 0;
 
-            let damage = weapon.damage.values().sum();
-            if damage > best_weapon_score {
-                best_weapon = Some(id);
-                best_weapon_score = damage;
+                for (id, item) in inventory.items() {
+                    let ItemData::Weapon(weapon) = &item.data else {
+                        continue;
+                    };
+
+                    let damage = weapon.damage.values().sum();
+                    if damage > best_weapon_score {
+                        best_weapon = Some(id);
+                        best_weapon_score = damage;
+                    }
+                }
             }
+            SelectWeaponCriteria::Target(TargetValue::Type(ty)) => {
+                for (id, item) in inventory.items() {
+                    let ItemData::Weapon(weapon) = &item.data else {
+                        continue;
+                    };
+
+                    let is_ok = match ty {
+                        ObjectType::WeaponsMelee => weapon.ty == WeaponType::Melee,
+                        ObjectType::WeaponsRanged => weapon.ty == WeaponType::Gun,
+                        ObjectType::WeaponsAny => true,
+                        _ => false,
+                    };
+
+                    if is_ok {
+                        best_weapon = Some(id);
+                        break;
+                    }
+                }
+            }
+            SelectWeaponCriteria::Target(_) => {}
         }
 
         if let Some(id) = best_weapon {
@@ -158,4 +188,10 @@ impl Behavior for DrawWeapon {
         self.status = Status::Success;
         self.wait_for_event = false;
     }
+}
+
+#[derive(Clone, Debug)]
+pub enum SelectWeaponCriteria {
+    Target(TargetValue),
+    HighestDps,
 }
