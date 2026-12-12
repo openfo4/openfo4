@@ -5225,7 +5225,7 @@ impl Read for SceneAction {
 }
 
 bitflags! {
-    #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+    #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash)]
     pub struct SceneActionFlags: u32 {
         const PLAYER_POSITIVE_USE_DIALOGUE_SUBTYPE = 1 << 7;
         const PLAYER_NEGATIVE_USE_DIALOGUE_SUBTYPE = 1 << 8;
@@ -5233,11 +5233,11 @@ bitflags! {
         const USE_DIALOGUE_SUBTYPE = 1 << 10;
         const PLAYER_QUESTION_DIALOGUE_SUBTYPE = 1 << 11;
         const KEEP_CLEAR_TARGET_ON_ACTION_END = 1 << 12;
-        const RUN_ON_END_OF_PHASE = 1 << 13;
-        const FACE_TARGET = 1 << 14;
-        const LOOPING = 1 << 15;
-        const HEADTRACK_PLAYER = 1 << 16;
-        const IGNORE_FOR_COMPLETION = 1 << 17;
+        const RUN_ON_END_OF_PHASE = 1 << 14;
+        const FACE_TARGET = 1 << 15;
+        const LOOPING = 1 << 16;
+        const HEADTRACK_PLAYER = 1 << 17;
+        const IGNORE_FOR_COMPLETION = 1 << 19;
         const CAMERA_SPEAKER_TARGET = 1 << 21;
         const COMPLETE_FACE_TARGET = 1 << 22;
         const NPC_POSITIVE_USE_DIALOGUE_SUBTYPE = 1 << 27;

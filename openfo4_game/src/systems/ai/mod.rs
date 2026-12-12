@@ -13,16 +13,15 @@ use openfo4_core::ecs::{Entity, World};
 use openfo4_core::events::{Event, EventBus, EventReader};
 use openfo4_core::record::RecordId;
 use openfo4_esp::FormId;
-use openfo4_esp::records::PlacedObject;
 use openfo4_tasks::{Task, TaskPool};
 use openfo4_tracing::trace_span;
 use slab::Slab;
 
-use crate::components::{BaseObject, PlacedReference, Player, WorldSpace};
+use crate::components::{BaseObject, PlacedReference, WorldSpace};
 use crate::state::esp::EspLoader;
 use crate::state::hardcoded::HARDCODED_MODULE_ID;
 use crate::state::level::loader::EntityLoader;
-use crate::systems::ai::combat::{CombatBehavior, DefaultCombatPackageConfig};
+use crate::systems::ai::combat::CombatBehavior;
 use crate::systems::ai::package::{PackageBehavior, PackageLoader};
 use crate::systems::conditions::ConditionCompiler;
 use crate::systems::pathing;
@@ -156,7 +155,7 @@ impl AiSystem {
 
             let state = self.entities.entry(entity).or_default();
 
-            for id in &stack.stack {
+            for (id, _) in &stack.stack {
                 if state.packages.contains_key(id) || state.loading.contains_key(id) {
                     continue;
                 }
@@ -243,7 +242,7 @@ impl AiSystem {
             };
 
             // Select the top-most package that has finished loading.
-            for id in stack.stack.iter().rev().copied() {
+            for (id, _) in stack.stack.iter().rev().copied() {
                 let Some(Some(package)) = state.packages.get_mut(&id) else {
                     continue;
                 };
@@ -300,14 +299,41 @@ pub struct EnableAiMarker;
 
 #[derive(Clone, Debug, Default)]
 pub struct PackageStack {
-    stack: Vec<RecordId>,
+    stack: Vec<(RecordId, ActivePackageId)>,
+    ids: Slab<()>,
 }
+
+impl PackageStack {
+    /// Adds a batch of new packages to the top of the package stack.
+    ///
+    /// The packages will be placed on the stack in the order they were in the iterator, i.e. the
+    /// last element will be at the top.
+    ///
+    /// The topmost possible package will be selected to run.
+    pub fn add(&mut self, packages: impl IntoIterator<Item = RecordId>) -> ActivePackageId {
+        let id = ActivePackageId(self.ids.insert(()));
+        self.stack.extend(packages.into_iter().map(|pkg| (pkg, id)));
+        id
+    }
+
+    /// Remove a previously added set of packages.
+    pub fn remove(&mut self, id: ActivePackageId) {
+        if self.ids.try_remove(id.0).is_none() {
+            return;
+        }
+
+        self.stack.retain(|(_, i)| *i != id);
+    }
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+pub struct ActivePackageId(usize);
 
 impl FromIterator<RecordId> for PackageStack {
     fn from_iter<I: IntoIterator<Item = RecordId>>(iter: I) -> Self {
-        Self {
-            stack: iter.into_iter().collect(),
-        }
+        let mut stack = Self::default();
+        stack.add(iter);
+        stack
     }
 }
 
