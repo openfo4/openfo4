@@ -13,8 +13,8 @@ use hashbrown::HashMap;
 use openfo4_common::components::Transform;
 use openfo4_core::record::RecordId;
 use openfo4_esp::records::package::{
-    Package, PackageDataInputValue, PackageDataLocationValue, PackageFlags, PackageProcedureId,
-    PackageTargetDataValue, PackageTreeBehavior, PackageTreeNode,
+    ObjectType, Package, PackageDataInputValue, PackageDataLocationValue, PackageFlags,
+    PackageProcedureId, PackageTargetDataValue, PackageTreeBehavior, PackageTreeNode,
 };
 use openfo4_esp::{RecordData, RecordKind};
 use openfo4_tasks::Task;
@@ -34,7 +34,7 @@ use crate::systems::ai::package::travel::Travel;
 use crate::systems::ai::package::unlock_doors::UnlockDoors;
 use crate::systems::ai::package::use_weapon::UseWeapon;
 use crate::systems::ai::package::wait::Wait;
-use crate::systems::ai::shared::weapon::{DrawWeapon, EquipWeapon};
+use crate::systems::ai::shared::weapon::{DrawWeapon, EquipWeapon, SelectWeaponCriteria};
 use crate::systems::ai::{Behavior, Context, Status};
 use crate::systems::conditions::{CompiledCondition, ConditionCompiler};
 
@@ -105,6 +105,12 @@ impl PackageLoader {
                                     .then(|| self.esp.resolve_form(keyword, id).unwrap());
                                 Value::Location(LocationValue::LinkedReference { keyword, radius })
                             }
+                            PackageDataLocationValue::EditorLocationCell => {
+                                Value::Location(LocationValue::EditorLocationCell)
+                            }
+                            PackageDataLocationValue::Self_ => {
+                                Value::Location(LocationValue::Self_)
+                            }
                             x => todo!("{:?}", x),
                         }
                     }
@@ -123,8 +129,7 @@ impl PackageLoader {
                     },
                     PackageDataInputValue::TargetSelector(selector) => match selector.value {
                         PackageTargetDataValue::ObjectType(ty) => {
-                            // TODO
-                            Value::Bool(false)
+                            Value::Target(TargetValue::Type(ty))
                         }
                         PackageTargetDataValue::ObjectId(target) => {
                             let target = self.esp.resolve_form(target, id).unwrap();
@@ -304,10 +309,14 @@ enum LocationValue {
     Cell { cell: RecordId },
     /// Near the editor location of this reference.
     EditorLocation { radius: f32 },
+    /// In the cell where this object was placed.
+    EditorLocationCell,
     LinkedReference {
         keyword: Option<RecordId>,
         radius: f32,
     },
+    /// The actor itself.
+    Self_,
 }
 
 impl LocationValue {
@@ -371,10 +380,35 @@ enum Location {
 }
 
 #[derive(Clone, Debug)]
-enum TargetValue {
+pub enum TargetValue {
     Reference { target: RecordId },
     LinkedRef { keyword: Option<RecordId> },
     SelfActor,
+    Type(ObjectType),
+}
+
+impl TargetValue {
+    fn load(&self, ctx: &mut Context<'_>) -> Option<Task<Option<EntityRef>>> {
+        let task = match self {
+            Self::Reference { target } => {
+                let target = *target;
+                let loader = ctx.entity_loader.clone();
+
+                ctx.pool.spawn(async move {
+                    loader
+                        .load(target, PartialEntityFlags::NONE)
+                        .await
+                        .inspect_err(|err| {
+                            tracing::error!("failed to load entity {:?}", err);
+                        })
+                        .ok()
+                })
+            }
+            _ => return None,
+        };
+
+        Some(task)
+    }
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
@@ -514,7 +548,7 @@ impl GeneralBehaviors {
 
     fn reset(&mut self) {
         if self.flags.equip_weapon {
-            self.equip_weapon = Some(EquipWeapon::new());
+            self.equip_weapon = Some(EquipWeapon::new(SelectWeaponCriteria::HighestDps));
         }
 
         if self.flags.draw_weapon {
