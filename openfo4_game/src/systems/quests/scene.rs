@@ -5,11 +5,12 @@ use openfo4_common::collections::vec_map::VecMap;
 use openfo4_core::ecs::{Entity, World};
 use openfo4_core::events::EventBus;
 use openfo4_core::record::RecordId;
-use openfo4_esp::records::{Scene, SceneActionData};
+use openfo4_esp::records::{Scene, SceneActionData, SceneActionFlags};
 use openfo4_esp::{RecordChildren, RecordData};
 
 use crate::components::Player;
 use crate::state::esp::{self, EspLoader};
+use crate::systems::ai::{ActivePackageId, PackageStack};
 use crate::systems::conditions::{CompiledCondition, ConditionCompiler};
 use crate::systems::global::GlobalProperties;
 use crate::systems::quests::StageId;
@@ -28,6 +29,7 @@ pub struct SceneInfo {
     /// Quest stage to setwhen this scene finished playing.
     pub set_stage_end: Option<StageId>,
     pub quest: RecordId,
+    ignore_action_completion: VecMap<u32, ()>,
 }
 
 impl SceneInfo {
@@ -39,6 +41,7 @@ impl SceneInfo {
     ) -> Result<Self, esp::Error> {
         let mut phase_start = HashMap::<_, Vec<_>>::new();
         let mut phase_end = HashMap::<_, Vec<_>>::new();
+        let mut ignore_action_completion = VecMap::new();
 
         let mut actions = VecMap::new();
         for (index, action) in scene.actions.iter().enumerate() {
@@ -82,6 +85,18 @@ impl SceneInfo {
                         options,
                     }
                 }
+                SceneActionData::Package(data) => {
+                    let packages = data
+                        .packages
+                        .iter()
+                        .map(|pkg| esp.resolve_form(*pkg, id).unwrap())
+                        .collect();
+
+                    Action::AddPackages {
+                        actor: action.actor.cast_unsigned(),
+                        packages,
+                    }
+                }
                 _ => continue,
             };
 
@@ -92,6 +107,11 @@ impl SceneInfo {
                 .or_default()
                 .push(index);
             phase_end.entry(action.end_phase).or_default().push(index);
+
+            let flags = action.flags.unwrap_or_default();
+            if flags.contains(SceneActionFlags::IGNORE_FOR_COMPLETION) {
+                ignore_action_completion.insert(index, ());
+            }
         }
 
         let mut phases = VecMap::new();
@@ -122,6 +142,7 @@ impl SceneInfo {
             quest,
             set_stage_begin,
             set_stage_end,
+            ignore_action_completion,
         })
     }
 }
@@ -144,6 +165,10 @@ enum Action {
         /// The actor that the player will speak with, and the actor that will respond.
         actor: u32,
         options: Vec<PlayerDialogueOption>,
+    },
+    AddPackages {
+        actor: u32,
+        packages: Vec<RecordId>,
     },
 }
 
@@ -211,12 +236,18 @@ impl SceneState {
             let phase = self.info.phases.get(phase).unwrap();
 
             // Current phase still has some actions active.
-            if phase
-                .end_actions
-                .iter()
-                .any(|action| self.active_actions.contains_key(*action))
-            {
+            if phase.end_actions.iter().any(|action| {
+                self.active_actions.contains_key(*action)
+                    && !self.info.ignore_action_completion.contains_key(*action)
+            }) {
                 return false;
+            }
+
+            // Stop all actions that are non-blocking.
+            for action_id in &phase.end_actions {
+                if let Some(action) = self.active_actions.remove(*action_id) {
+                    action.stop(world);
+                }
             }
         }
 
@@ -286,6 +317,18 @@ impl SceneState {
                         }),
                     );
                 }
+                Action::AddPackages { actor, packages } => {
+                    let Some(actor) = globals.quests.ref_alias(quest, *actor) else {
+                        continue;
+                    };
+
+                    let mut stack = world.get::<&mut PackageStack>(actor.entity()).unwrap();
+                    // The first package has the highest priority.
+                    let id = stack.add(packages.iter().rev().copied());
+
+                    self.active_actions
+                        .insert(*action_id, PlayingAction::Package(actor.entity(), id));
+                }
             }
         }
 
@@ -297,6 +340,7 @@ impl SceneState {
 enum PlayingAction {
     Dialogue(PlayingDialogue),
     PlayerDialogue(PlayingPlayerDialogue),
+    Package(Entity, ActivePackageId),
 }
 
 impl PlayingAction {
@@ -364,6 +408,7 @@ impl PlayingAction {
                     }
                 }
             }
+            (Self::Package(_, _), _) => {}
             _ => unreachable!(),
         }
     }
@@ -372,6 +417,17 @@ impl PlayingAction {
         match self {
             Self::Dialogue(action) => action.sounds.iter().all(|sound| sound.is_done()),
             Self::PlayerDialogue(action) => action.done,
+            Self::Package(_, _) => false,
+        }
+    }
+
+    fn stop(&self, world: &mut World) {
+        match self {
+            Self::Package(entity, id) => {
+                let mut stack = world.get::<&mut PackageStack>(*entity).unwrap();
+                stack.remove(*id);
+            }
+            _ => {}
         }
     }
 }
