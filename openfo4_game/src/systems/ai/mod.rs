@@ -1,6 +1,6 @@
 mod combat;
 mod movement;
-mod package;
+pub mod package;
 mod shared;
 
 use std::any::{Any, TypeId};
