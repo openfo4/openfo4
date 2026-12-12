@@ -99,6 +99,7 @@ pub struct GameState {
     audio: AudioManager,
     time: Time,
     pool: TaskPoolSet,
+    db: Arc<dyn SaveDriver>,
 }
 
 impl GameState {
@@ -150,7 +151,7 @@ impl GameState {
             shared.clone(),
             executor.loader(),
             config.streaming,
-            db,
+            db.clone(),
         );
 
         let mut executor = executor.build(globals.clone(), level.loader().clone());
@@ -209,6 +210,7 @@ impl GameState {
             audio,
             time: Time::new(),
             ai,
+            db,
         }
     }
 
@@ -415,5 +417,6 @@ impl GameState {
 
     pub async fn save(&mut self) {
         self.level.save_all(&self.world);
+        self.db.commit();
     }
 }

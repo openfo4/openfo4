@@ -38,6 +38,9 @@ pub trait SaveDriver: Send + Sync + 'static + Debug {
         record: RecordId,
         liveness: LivenessState,
     );
+
+    /// Commit all previous write operations into a save.
+    fn commit(&self);
 }
 
 #[derive(Clone, Debug, Default)]
@@ -75,6 +78,12 @@ pub enum LivenessState {
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ObjectId(pub u64);
 
+/// An object in the game world.
+///
+/// Most fields are wrapped inside an `Option` with `None` carrying the following meaning:
+/// - If returned by a [`SaveDriver`] it means the default value is used by the game instead.
+/// - If passed by the game to a [`SaveDriver`] it means that the value did not change from the
+///   previous state stored inside the [`SaveDriver`].
 #[derive(Clone, Debug)]
 pub struct Object {
     pub id: ObjectId,
@@ -176,6 +185,8 @@ impl SaveDriver for MemorySaveDriver {
             .liveness
             .insert(record, liveness);
     }
+
+    fn commit(&self) {}
 }
 
 #[derive(Clone, Debug, Default)]
@@ -222,5 +233,9 @@ where
         liveness: LivenessState,
     ) {
         T::set_liveness(self, worldspace, cell, record, liveness);
+    }
+
+    fn commit(&self) {
+        T::commit(self);
     }
 }
