@@ -1,6 +1,8 @@
 mod ssf;
 pub mod triangle;
 
+use std::ops::ControlFlow;
+
 use glam::Vec3;
 use openfo4_common::math::Ray;
 use openfo4_tracing::trace_span;
@@ -58,6 +60,9 @@ impl NavMesh {
                 &triangle.a.to_array(),
                 &triangle.b.to_array(),
                 &triangle.c.to_array(),
+                &(triangle.a + triangle.normal() * HEIGHT).to_array(),
+                &(triangle.b + triangle.normal() * HEIGHT).to_array(),
+                &(triangle.c + triangle.normal() * HEIGHT).to_array(),
             ]);
 
             for rect in self.tree.locate_in_envelope_intersecting(&aabb) {
@@ -89,31 +94,54 @@ impl NavMesh {
         let mut dist_sq = f32::MAX;
         let max_toi_sq = max_toi * max_toi;
 
-        for tri in &self.triangles {
-            if let Some(pt) = tri.ray_intersection(ray) {
-                let d_sq = ray.origin.distance_squared(pt);
-                if d_sq < 0.0 || d_sq > max_toi_sq {
-                    continue;
+        let aabb = AABB::from_points([
+            &ray.origin.to_array(),
+            &(ray.direction * max_toi).to_array(),
+        ]);
+
+        self.tree
+            .locate_in_envelope_intersecting_int(&aabb, |rect| {
+                let tri = self.triangles[rect.data];
+                if let Some(pt) = tri.ray_intersection(ray) {
+                    let d_sq = ray.origin.distance_squared(pt);
+                    if d_sq >= 0.0 && d_sq > max_toi_sq {
+                        dist_sq = f32::min(dist_sq, d_sq);
+                    }
                 }
 
-                dist_sq = f32::min(dist_sq, d_sq);
-            }
-        }
+                ControlFlow::<()>::Continue(())
+            })
+            .break_value();
 
         (dist_sq != f32::MAX).then(|| dist_sq.sqrt())
     }
 
     pub fn search(&self, agent: &Agent, target: Vec3) -> Option<Path> {
-        // TODO: We can also use the RTree here, but we need to consider triangle height.
+        let _span = trace_span!("NavMesh::search").entered();
 
         let start = self
-            .triangles
-            .iter()
-            .position(|tri| is_inside_triangle(tri.vertices(), HEIGHT, agent.position))?;
+            .tree
+            .locate_all_at_point_int(&agent.position.to_array(), |rect| {
+                let tri = self.triangles[rect.data];
+                if is_inside_triangle(tri.vertices(), HEIGHT, agent.position) {
+                    ControlFlow::Break(rect.data)
+                } else {
+                    ControlFlow::Continue(())
+                }
+            })
+            .break_value()?;
+
         let end = self
-            .triangles
-            .iter()
-            .position(|tri| is_inside_triangle(tri.vertices(), HEIGHT, target))?;
+            .tree
+            .locate_all_at_point_int(&target.to_array(), |rect| {
+                let tri = self.triangles[rect.data];
+                if is_inside_triangle(tri.vertices(), HEIGHT, target) {
+                    ControlFlow::Break(rect.data)
+                } else {
+                    ControlFlow::Continue(())
+                }
+            })
+            .break_value()?;
 
         let res = astar(
             &self.graph,
