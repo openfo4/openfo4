@@ -42,29 +42,33 @@ impl GraphNode for DirectAt {
             .to_usize()
             .unwrap();
 
+        let start_bone_index = ctx.bone_map().get(start_bone_index).unwrap();
+        let end_bone_index = ctx.bone_map().get(end_bone_index).unwrap();
+        let source_bone_index = ctx.bone_map().get(source_bone_index).unwrap();
+
         let camera_x = self.camera_x.eval(ctx.variables()).to_f32().unwrap();
         let camera_y = self.camera_y.eval(ctx.variables()).to_f32().unwrap();
         let camera_z = self.camera_z.eval(ctx.variables()).to_f32().unwrap();
         let camera = Vec3::new(camera_x, camera_y, camera_z) * 10000.0;
 
         let mut constraints = HashMap::new();
-        let mut bone = ctx.skeleton().bones().get(source_bone_index).unwrap();
+        let mut bone = ctx.skeleton().bones().get(source_bone_index.0).unwrap();
 
         let mut is_in_chain = false;
         let mut chain = Vec::new();
 
         loop {
-            constraints.insert(bone.index, Constraint::Fixed);
+            constraints.insert(bone.id, Constraint::Fixed);
 
-            if bone.index == end_bone_index {
+            if bone.id == end_bone_index {
                 is_in_chain = true;
             }
 
             if is_in_chain {
-                chain.push(bone.index);
+                chain.push(bone.id);
             }
 
-            if bone.index == start_bone_index {
+            if bone.id == start_bone_index {
                 break;
             }
 
@@ -72,7 +76,7 @@ impl GraphNode for DirectAt {
                 .skeleton()
                 .bones()
                 .iter()
-                .find(|b| b.children.contains(&bone.index))
+                .find(|b| b.children.contains(&bone.id))
                 .unwrap();
             bone = parent;
         }

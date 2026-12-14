@@ -2,14 +2,14 @@ use std::time::Duration;
 
 use glam::{Quat, Vec3};
 use openfo4_common::components::Transform;
-use openfo4_core::ecs::{Entity, World};
+use openfo4_core::ecs::Entity;
 use openfo4_core::events::EventBus;
 
 use crate::animation::{AnimationClip, AnimationClipFlags, BlendMode};
 use crate::driver::AnimationDriver;
 use crate::nodes::Modifier;
 use crate::skeleton::SkeletonInstance;
-use crate::{AnimationProvider, BoneWeights, Value};
+use crate::{AnimationProvider, BoneMap, BoneWeights, Value};
 
 pub fn update_animation<T>(
     entity: Entity,
@@ -48,11 +48,11 @@ pub fn update_animation<T>(
                 }
             }
             GameEvent::CullBone(name) => {
-                let index = skeleton
+                let bone = skeleton
                     .skeleton
                     .bones()
                     .iter()
-                    .position(|b| b.name.to_lowercase() == name.to_lowercase())
+                    .find(|b| b.name.to_lowercase() == name.to_lowercase())
                     .unwrap();
 
                 // FIXME: Setting this to NAN will cause a NAN for the MVP matrix
@@ -60,21 +60,21 @@ pub fn update_animation<T>(
                 // understatement of the century.
                 skeleton
                     .transforms
-                    .set_local(index, Transform::from_translation(Vec3::NAN));
-                skeleton.culled.insert(index);
+                    .set_local(bone.id, Transform::from_translation(Vec3::NAN));
+                skeleton.culled.insert(bone.id);
             }
             GameEvent::UncullBone(name) => {
-                let index = skeleton
+                let bone = skeleton
                     .skeleton
                     .bones()
                     .iter()
-                    .position(|b| b.name.to_lowercase() == name.to_lowercase())
+                    .find(|b| b.name.to_lowercase() == name.to_lowercase())
                     .unwrap();
 
-                let transform = skeleton.skeleton.bind_pose(index).unwrap();
+                let transform = skeleton.skeleton.bind_pose(bone.id).unwrap();
 
-                skeleton.transforms.set_local(index, transform);
-                skeleton.culled.remove(&index);
+                skeleton.transforms.set_local(bone.id, transform);
+                skeleton.culled.remove(&bone.id);
             }
             GameEvent::WeaponFire => {}
             GameEvent::ReloadComplete => {}
@@ -134,12 +134,13 @@ pub fn update_animation<T>(
                 s,
                 blend_factor: state.weight,
                 additive,
+                bones: &driver.graph().bones,
             })
         })
         .collect::<Vec<_>>();
 
-    for index in 0..skeleton.skeleton.bones().len() {
-        if skeleton.culled.contains(&index) {
+    for bone in skeleton.skeleton.bone_ids() {
+        if skeleton.culled.contains(&bone) {
             continue;
         }
 
@@ -153,6 +154,10 @@ pub fn update_animation<T>(
 
         let mut weight_sum = 0.0;
         for anim in &active_anims {
+            let Some(index) = anim.bones.get_bone(bone) else {
+                continue;
+            };
+
             // Animations that have no track bound to a bone should
             // not contribute towards the final transform of that bone.
             if !anim
@@ -176,6 +181,10 @@ pub fn update_animation<T>(
         }
 
         for anim in &active_anims {
+            let Some(index) = anim.bones.get_bone(bone) else {
+                continue;
+            };
+
             let Some(track) = anim.animation.skeleton_bone_to_animation_bone.get(&index) else {
                 continue;
             };
@@ -223,6 +232,10 @@ pub fn update_animation<T>(
                 continue;
             }
 
+            let Some(index) = anim.bones.get_bone(bone) else {
+                continue;
+            };
+
             let Some(track) = anim.animation.skeleton_bone_to_animation_bone.get(&index) else {
                 continue;
             };
@@ -259,7 +272,7 @@ pub fn update_animation<T>(
             rotation = rotation.normalize();
 
             skeleton.transforms.set_local(
-                index,
+                bone,
                 Transform {
                     translation,
                     rotation,
@@ -291,6 +304,7 @@ struct Contribution<'a> {
     s: f32,
     blend_factor: &'a BoneWeights,
     additive: bool,
+    bones: &'a BoneMap,
 }
 
 trait TransformLerp {

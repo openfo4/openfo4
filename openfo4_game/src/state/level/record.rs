@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use glam::{EulerRot, Quat, Vec3};
 use hashbrown::HashSet;
-use openfo4_animation::skeleton::SkeletonInstance;
+use openfo4_animation::skeleton::{BoneId, SkeletonInstance};
 use openfo4_asset::Handle;
 use openfo4_common::components::{Color, PointLight, Transform};
 use openfo4_core::Frozen;
@@ -81,7 +81,7 @@ pub struct SpawnEntity {
     /// The initial local transforms of the skeleton bones.
     ///
     /// If a bone is not included here the default transform from the skeleton should be used.
-    pub initial_ragdoll_bone_transforms: Option<HashMap<usize, Transform>>,
+    pub initial_ragdoll_bone_transforms: Option<HashMap<BoneId, Transform>>,
 }
 
 impl SpawnEntity {
@@ -443,7 +443,7 @@ impl SpawnEntity {
                                 // NIF skeleton, which is contained in the same file as the skin.
                                 // The root node of NIF skeleton is not included in the ESP record,
                                 // which is why we start with bone `1` here.
-                                index + 1,
+                                BoneId(index + 1),
                                 Transform::from_esp_translation_rotation_scale(
                                     bone.translation,
                                     bone.rotation,

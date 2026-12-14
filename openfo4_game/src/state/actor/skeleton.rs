@@ -1,6 +1,7 @@
 use std::collections::{HashMap, VecDeque};
 
-use openfo4_animation::skeleton::{Bone, Skeleton, SkeletonInstance};
+use openfo4_animation::BoneMap;
+use openfo4_animation::skeleton::{Bone, BoneId, Skeleton, SkeletonInstance};
 use openfo4_asset::{AssetLoader, Handle};
 use openfo4_common::collections::hierarchy;
 use openfo4_common::collections::vec_map::VecMap;
@@ -29,6 +30,7 @@ pub struct ActorSkeleton {
     pub skeleton: Skeleton,
     pub ragdoll_skeleton: Option<Skeleton>,
     pub ragdoll_mapping: Option<BoneMapping>,
+    pub bonemap: BoneMap,
 }
 
 impl ActorSkeleton {
@@ -96,7 +98,7 @@ impl ActorSkeleton {
             .await
             .unwrap();
 
-        let bones = load_skeleton(&skeleton_file, &nif_skeleton).unwrap();
+        let (bones, bonemap) = load_skeleton(&skeleton_file, &nif_skeleton).unwrap();
         let skeleton = merge_skeletons(&nif_skeleton, bones);
         let ragdoll_skeleton = load_ragdoll_skeleton(&skeleton_file);
 
@@ -119,6 +121,7 @@ impl ActorSkeleton {
             skeleton,
             ragdoll_skeleton,
             ragdoll_mapping,
+            bonemap,
         }
     }
 
@@ -137,7 +140,7 @@ impl ActorSkeleton {
     ) -> (SkeletonInstance, SkeletonAnchors) {
         let mut bones_by_name = HashMap::new();
         for bone in self.skeleton.bones() {
-            bones_by_name.insert(bone.name.to_lowercase(), bone.index);
+            bones_by_name.insert(bone.name.to_lowercase(), bone.id);
         }
 
         // Re-root all entities directly to the root actor.
@@ -163,7 +166,9 @@ impl ActorSkeleton {
     }
 }
 
-fn load_skeleton(file: &HkxFile, nif: &NifScene) -> Option<Vec<Bone>> {
+fn load_skeleton(file: &HkxFile, nif: &NifScene) -> Option<(Vec<Bone>, BoneMap)> {
+    let mut bonemap = BoneMap::new();
+
     for object in file.iter() {
         match object {
             HkObject::Skeleton(data)
@@ -181,8 +186,9 @@ fn load_skeleton(file: &HkxFile, nif: &NifScene) -> Option<Vec<Bone>> {
                 for (index, bone) in data.bones.iter().enumerate() {
                     let transform = &data.reference_pose[index];
 
+
                     bones.push(Bone {
-                        index,
+                        id:BoneId(index),
                         name: bone.name.clone(),
                         children: Vec::new(),
                         transform: Transform {
@@ -192,6 +198,9 @@ fn load_skeleton(file: &HkxFile, nif: &NifScene) -> Option<Vec<Bone>> {
                             ..Default::default()
                         },
                     });
+
+                    bonemap.insert(index, BoneId(index));
+
                 }
 
                 for (index, parent) in data.parent_indices.iter().enumerate() {
@@ -199,10 +208,10 @@ fn load_skeleton(file: &HkxFile, nif: &NifScene) -> Option<Vec<Bone>> {
                         continue;
                     }
 
-                    bones[*parent as usize].children.push(index);
+                    bones[*parent as usize].children.push(BoneId(index));
                 }
 
-                return Some(bones);
+                return Some((bones,bonemap));
             }
             _ => (),
         }
@@ -221,7 +230,7 @@ fn merge_skeletons(nif: &NifScene, mut bones_out: Vec<Bone>) -> Skeleton {
         bone.name = bone.name.to_lowercase();
     }
 
-    let mut bones: HashMap<hierarchy::Key, usize> = HashMap::new();
+    let mut bones: HashMap<hierarchy::Key, BoneId> = HashMap::new();
 
     let mut queue = VecDeque::new();
     queue.extend(nif.nodes.root_keys());
@@ -235,11 +244,11 @@ fn merge_skeletons(nif: &NifScene, mut bones_out: Vec<Bone>) -> Skeleton {
         }
 
         let index = match bones_out.iter().find(|b| b.name == name) {
-            Some(bone) => bone.index,
+            Some(bone) => bone.id,
             None => {
-                let index = bones_out.len();
+                let index = BoneId(bones_out.len());
                 bones_out.push(Bone {
-                    index,
+                    id: index,
                     name,
                     children: Vec::new(),
                     transform: node.transform,
@@ -247,7 +256,7 @@ fn merge_skeletons(nif: &NifScene, mut bones_out: Vec<Bone>) -> Skeleton {
 
                 if let Some(parent) = nif.nodes.parent_key(key) {
                     let parent_bone_index = *bones.get(&parent).unwrap();
-                    let parent_bone = &mut bones_out[parent_bone_index];
+                    let parent_bone = &mut bones_out[parent_bone_index.0];
 
                     parent_bone.children.push(index);
                 }
@@ -288,7 +297,7 @@ fn load_ragdoll_skeleton(hkx: &HkxFile) -> Option<Skeleton> {
         let index = bones.len();
 
         bones.push(Bone {
-            index,
+            id: BoneId(index),
             name: bone.name.clone(),
             children: Vec::new(),
             transform: Transform {
@@ -305,7 +314,7 @@ fn load_ragdoll_skeleton(hkx: &HkxFile) -> Option<Skeleton> {
 
     for (index, parent) in parents {
         if let Some(bone) = bones.get_mut(usize::from(parent)) {
-            bone.children.push(usize::from(index));
+            bone.children.push(BoneId(usize::from(index)));
         }
     }
 
