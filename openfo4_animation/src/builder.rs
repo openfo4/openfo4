@@ -26,6 +26,7 @@ mod twist_modifier;
 
 use std::collections::HashMap;
 use std::hash::Hash;
+use std::sync::Arc;
 
 use openfo4_hkx::behavior::{
     BSBehaviorGraphSwapGenerator, DynamicAnimationTaggingGenerator, EventProperty,
@@ -40,7 +41,7 @@ use crate::nodes::Node;
 use crate::nodes::list::List;
 use crate::variables::{VariableKind, VariableSet};
 use crate::{
-    AnimationGraph, Event, NodeId, NodeInner, Value, ValueExpression, VariableId,
+    AnimationGraph, BoneMap, Event, NodeId, NodeInner, Value, ValueExpression, VariableId,
     load_initial_variable_set,
 };
 
@@ -75,10 +76,15 @@ pub struct Builder {
     stack: Vec<(String, RootOrPtr)>,
     hkx_files: HashMap<String, HkxFile>,
     node_deps: HashMap<(String, OpaquePtr), Vec<(String, RootOrPtr)>>,
+    bones: Arc<BoneMap>,
 }
 
 impl Builder {
-    pub fn new(file: HkxFile, props: HashMap<String, Value>) -> Result<Self, Error> {
+    pub fn new(
+        file: HkxFile,
+        props: HashMap<String, Value>,
+        bones: Arc<BoneMap>,
+    ) -> Result<Self, Error> {
         let props = props
             .into_iter()
             .map(|(k, v)| (k.to_lowercase(), v))
@@ -95,6 +101,7 @@ impl Builder {
             hkx_files: HashMap::new(),
             stack: Vec::new(),
             node_deps: HashMap::new(),
+            bones,
         };
 
         // Empty string represents the root file.
@@ -351,6 +358,7 @@ impl Builder {
             root,
             variables: self.state.variables.clone(),
             events: self.state.events.clone(),
+            bones: self.bones.clone(),
         }))
     }
 }

@@ -21,9 +21,9 @@ use openfo4_common::components::Transform;
 
 use crate::events::EventSet;
 use crate::ik::Constraint;
-use crate::skeleton::Skeleton;
+use crate::skeleton::{BoneId, Skeleton};
 use crate::variables::VariableSet;
-use crate::{AnimationProvider, BoneWeights, Event, NodeId, Value, VariableId};
+use crate::{AnimationProvider, BoneMap, BoneWeights, Event, NodeId, Value, VariableId};
 
 pub trait GraphNode {
     /// Called once when the node is activated.
@@ -92,6 +92,8 @@ pub trait Context {
     fn add_modifier(&mut self, modifier: Modifier);
 
     fn skeleton(&self) -> &Skeleton;
+
+    fn bone_map(&self) -> &BoneMap;
 }
 
 #[derive(Clone, Debug)]
@@ -255,16 +257,16 @@ pub enum Modifier {
 /// Apply an offset to a bone.
 #[derive(Copy, Clone, Debug)]
 pub struct OffsetModifier {
-    pub bone: usize,
+    pub bone: BoneId,
     pub transform: Transform,
 }
 
 #[derive(Clone, Debug)]
 pub struct InverseKinematicsModifier {
     /// The index of the starting bone to evaluate.
-    pub start_bone: usize,
+    pub start_bone: BoneId,
     /// The index of the ending bone to evaluate.
-    pub end_bone: usize,
+    pub end_bone: BoneId,
     /// The target (end effector) that should be reached.
     pub target: Vec3,
     pub constraints: HashMap<usize, Constraint>,
@@ -272,8 +274,8 @@ pub struct InverseKinematicsModifier {
 
 #[derive(Copy, Clone, Debug)]
 pub struct DirectAtModifier {
-    pub detector_bone: usize,
-    pub chain_start_bone: usize,
-    pub chain_end_bone: usize,
+    pub detector_bone: BoneId,
+    pub chain_start_bone: BoneId,
+    pub chain_end_bone: BoneId,
     pub target: Vec3,
 }

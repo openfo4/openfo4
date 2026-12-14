@@ -170,7 +170,7 @@ pub fn equip_item(
                         continue;
                     };
 
-                    bone_indices.push(bone.index);
+                    bone_indices.push(bone.id);
                 }
 
                 let entity = world.spawn((Transform::default(), object.clone()));
@@ -201,7 +201,7 @@ pub fn equip_item(
                         let entity = world.spawn((Transform::IDENTITY,));
 
                         let id = anchors.0.insert(SkeletonAnchor {
-                            bone: bone.index,
+                            bone: bone.id,
                             entity,
                         });
                         world.add_children(actor_root, entity);

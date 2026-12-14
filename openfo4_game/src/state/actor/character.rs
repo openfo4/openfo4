@@ -1,7 +1,9 @@
 use std::collections::{HashMap, VecDeque};
+use std::sync::Arc;
 
 use glam::Vec3;
-use openfo4_animation::Value;
+use openfo4_animation::skeleton::BoneId;
+use openfo4_animation::{BoneMap, Value};
 use openfo4_asset::AssetLoader;
 use openfo4_common::components::{Axis, Transform};
 use openfo4_core::ecs::{Entity, World};
@@ -20,7 +22,7 @@ use crate::state::npc::BodyPartBone;
 #[derive(Clone, Debug)]
 pub struct SkinInstance {
     pub entity: Entity,
-    pub bones: Vec<usize>,
+    pub bones: Vec<BoneId>,
 }
 
 #[derive(Clone, Debug)]
@@ -185,6 +187,7 @@ pub async fn load_character(
     let behavior_filename = root_path.join(&*character.string_data.behavior_filename);
 
     Ok(ActorCharacter {
+        third_person_bonemap: Arc::new(skeleton.bonemap.clone()),
         behavior_filename,
         skeleton,
         controller_offset,
@@ -204,6 +207,7 @@ pub struct ActorCharacter {
     pub root_path: DataPathBuf,
     pub body_parts: Vec<BodyPartBoneProps>,
     pub skeleton: ActorSkeleton,
+    pub third_person_bonemap: Arc<BoneMap>,
 }
 
 impl ActorCharacter {
@@ -213,11 +217,11 @@ impl ActorCharacter {
         let body_parts = self.build_body_parts(root);
 
         for bone in skeleton.skeleton.bones() {
-            let Some(body_part) = body_parts.get(&bone.index) else {
+            let Some(body_part) = body_parts.get(&bone.id) else {
                 continue;
             };
 
-            let Some(anchor) = anchors.0.values().find(|b| b.bone == bone.index) else {
+            let Some(anchor) = anchors.0.values().find(|b| b.bone == bone.id) else {
                 continue;
             };
 
@@ -239,7 +243,7 @@ impl ActorCharacter {
     }
 
     /// Returns the body parts for each bone.
-    fn build_body_parts(&self, actor: Entity) -> HashMap<usize, BodyPartBone> {
+    fn build_body_parts(&self, actor: Entity) -> HashMap<BoneId, BodyPartBone> {
         let mut body_parts = HashMap::new();
         for body_part in &self.body_parts {
             let mut bones = Vec::new();
@@ -258,10 +262,10 @@ impl ActorCharacter {
             queue.push_back(root_bone);
 
             while let Some(bone) = queue.pop_front() {
-                bones.push(bone.index);
+                bones.push(bone.id);
 
                 for children in &bone.children {
-                    let b = &self.skeleton.skeleton.bones()[*children];
+                    let b = &self.skeleton.skeleton.bones()[children.0];
 
                     if !self
                         .body_parts

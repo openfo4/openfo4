@@ -157,7 +157,7 @@ pub fn draw_skeletons(world: &World, gizmos: &Gizmos) {
         .iter()
     {
         for bone in skeleton.skeleton.bones() {
-            let a = transform.0 * skeleton.transforms.global(bone.index);
+            let a = transform.0 * skeleton.transforms.global(bone.id);
 
             for child in &bone.children {
                 let b = transform.0 * skeleton.transforms.global(*child);

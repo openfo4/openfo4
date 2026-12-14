@@ -9,7 +9,9 @@ use crate::events::EventSet;
 use crate::nodes::{Context, GraphNode, Modifier, Node, NodeEvent, NodeInner, Property};
 use crate::skeleton::Skeleton;
 use crate::variables::VariableSet;
-use crate::{AnimationGraph, AnimationProvider, BoneWeights, Event, NodeId, Value, VariableId};
+use crate::{
+    AnimationGraph, AnimationProvider, BoneMap, BoneWeights, Event, NodeId, Value, VariableId,
+};
 
 #[derive(Debug)]
 pub struct AnimationDriver {
@@ -463,6 +465,10 @@ impl Context for UpdateContext<'_> {
 
     fn skeleton(&self) -> &Skeleton {
         self.skeleton
+    }
+
+    fn bone_map(&self) -> &BoneMap {
+        &self.graph.bones
     }
 }
 
