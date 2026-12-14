@@ -14,10 +14,12 @@ pub mod variables;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt::Debug;
 use std::ops::{Add, AddAssign, Mul, MulAssign};
+use std::sync::Arc;
 use std::time::Duration;
 
 use animation::AnimationClip;
 use glam::{Quat, Vec3, Vec4};
+use openfo4_common::collections::vec_map::VecMap;
 use openfo4_hkx::behavior::{BehaviorGraph, VariableType};
 use openfo4_hkx::{HkObject, HkxFile};
 use petgraph::Graph;
@@ -27,6 +29,7 @@ use slab::Slab;
 
 use crate::events::{EventId, EventSet};
 use crate::nodes::{GraphNode as _, Node, NodeInner};
+use crate::skeleton::BoneId;
 use crate::variables::{VariableId, VariableSet};
 
 pub fn build_graph(file: &HkxFile) {
@@ -409,6 +412,10 @@ fn load_initial_variable_set(
     {
         let name = name.to_lowercase();
 
+        if name == "cameracontrolonly" {
+            continue;
+        }
+
         let Some(value) = props.get(&name) else {
             todo!("undeclared variable: {}", name);
         };
@@ -600,6 +607,7 @@ pub struct AnimationGraph {
     root: Option<NodeId>,
     variables: VariableSet,
     events: EventSet,
+    bones: Arc<BoneMap>,
 }
 
 impl AnimationGraph {
@@ -608,12 +616,14 @@ impl AnimationGraph {
         root: Option<NodeId>,
         variables: VariableSet,
         events: EventSet,
+        bones: Arc<BoneMap>,
     ) -> Self {
         Self {
             nodes,
             root,
             variables,
             events,
+            bones,
         }
     }
 
@@ -1329,5 +1339,36 @@ impl MulAssign<f32> for BoneWeights {
                 }
             }
         }
+    }
+}
+
+/// Maps an arbitrary bone index to a real [`BoneId`] of a [`Skeleton`].
+///
+/// The bone indices are referenced by some nodes of an [`AnimationGraph`], but the index may not
+/// actually directly map to a [`BoneId`] of the same numeric value.
+///
+/// This allows multiple [`AnimationGraph`]s to drive the same [`Skeleton`].
+#[derive(Clone, Debug, Default)]
+pub struct BoneMap {
+    a: VecMap<usize, BoneId>,
+    b: VecMap<BoneId, usize>,
+}
+
+impl BoneMap {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn insert(&mut self, index: usize, bone: BoneId) {
+        self.a.insert(index, bone);
+        self.b.insert(bone, index);
+    }
+
+    pub fn get(&self, index: usize) -> Option<BoneId> {
+        self.a.get(index).copied()
+    }
+
+    pub(crate) fn get_bone(&self, bone: BoneId) -> Option<usize> {
+        self.b.get(bone).copied()
     }
 }

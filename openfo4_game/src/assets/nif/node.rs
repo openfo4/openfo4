@@ -1,5 +1,5 @@
 use glam::{Quat, Vec3};
-use openfo4_animation::skeleton::Bone;
+use openfo4_animation::skeleton::{Bone, BoneId};
 use openfo4_common::components::Transform;
 use openfo4_nif::{Block, BlockRef, NiNode};
 
@@ -76,7 +76,7 @@ impl Visit for NiNode {
         let bone = visitor.build_skeleton.then(|| {
             let index = visitor.bones.len();
             visitor.bones.push(Bone {
-                index,
+                id: BoneId(index),
                 name: self.name.clone(),
                 children: Vec::new(),
                 transform,
@@ -85,7 +85,7 @@ impl Visit for NiNode {
             if let Some(parent) = visitor.parent_node(id)
                 && let Some(parent) = parent.bone
             {
-                visitor.bones[parent].children.push(index);
+                visitor.bones[parent].children.push(BoneId(index));
             }
 
             index

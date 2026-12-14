@@ -25,11 +25,16 @@ impl GraphNode for Twist {
         let angle = self.angle.eval(ctx.variables()).to_f32().unwrap();
 
         let mut bones = Vec::new();
-        let mut bone = self.end_bone;
+
+        let start_bone = ctx.bone_map().get(self.start_bone).unwrap();
+        let end_bone = ctx.bone_map().get(self.end_bone).unwrap();
+
+        let mut bone = end_bone;
+
         loop {
             bones.push(bone);
 
-            if bone == self.start_bone {
+            if bone == start_bone {
                 break;
             }
 
@@ -42,7 +47,7 @@ impl GraphNode for Twist {
                 break;
             };
 
-            bone = next_bone.index;
+            bone = next_bone.id;
         }
 
         if bones.is_empty() {

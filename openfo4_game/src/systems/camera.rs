@@ -40,7 +40,7 @@ pub fn attach_camera(world: &mut World, entity: Entity) {
         .skeleton
         .bones()
         .iter()
-        .find_map(|bone| (bone.name.to_lowercase() == "camera").then_some(bone.index))
+        .find_map(|bone| (bone.name.to_lowercase() == "camera").then_some(bone.id))
         .unwrap();
 
     let transform = skeleton.skeleton.bind_pose(bone_index).unwrap();

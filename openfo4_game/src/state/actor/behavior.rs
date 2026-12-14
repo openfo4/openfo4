@@ -1,7 +1,8 @@
 use std::collections::HashMap;
+use std::sync::Arc;
 
-use openfo4_animation::AnimationGraph;
 use openfo4_animation::builder::{self, Builder, Hint};
+use openfo4_animation::{AnimationGraph, BoneMap};
 use openfo4_asset::{AssetLoader, Handle};
 use openfo4_core::path::{DataPath, DataPathBuf};
 use openfo4_hkx::HkxFile;
@@ -32,6 +33,7 @@ pub struct ActorBehaviorDescriptor<'a, T> {
     ///
     /// If two directories contain an animation file, the earlier element in the list is preferred.
     pub search_paths: &'a [T],
+    pub bonemap: Arc<BoneMap>,
 }
 
 impl<'a, T> ActorBehaviorDescriptor<'a, T> {
@@ -70,8 +72,12 @@ impl ActorBehaviorData {
             .await
             .map_err(LoadBehaviorError::InvalidbehaviorFile)?;
 
-        let mut builder = Builder::new((**root).clone(), descriptor.character.props.clone())
-            .map_err(LoadBehaviorError::Build)?;
+        let mut builder = Builder::new(
+            (**root).clone(),
+            descriptor.character.props.clone(),
+            descriptor.bonemap.clone(),
+        )
+        .map_err(LoadBehaviorError::Build)?;
 
         let mut behavior_files = Vec::new();
 

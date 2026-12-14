@@ -1,3 +1,6 @@
+use std::sync::Arc;
+
+use openfo4_animation::BoneMap;
 use openfo4_asset::AssetLoader;
 use openfo4_core::WorldExt;
 use openfo4_core::ecs::{Entity, World};
@@ -69,7 +72,7 @@ impl ActorScene {
         }
 
         let mut subgraphs = Vec::new();
-        for subgraph in load_subgraphs(esp, race_id, race).await {
+        for subgraph in load_subgraphs(esp, race_id, race, &character.third_person_bonemap).await {
             let search_paths = subgraph
                 .animation_paths
                 .iter()
@@ -82,6 +85,7 @@ impl ActorScene {
                 target_keywords: subgraph.target_keywords.clone(),
                 flags: subgraph.flags,
                 search_paths,
+                bonemap: subgraph.bonemap,
             });
         }
 
@@ -135,6 +139,7 @@ async fn load_subgraphs(
     esp_loader: &EspLoader,
     race_form: RecordId,
     race_data: &Race,
+    third_person_bonemap: &Arc<BoneMap>,
 ) -> Vec<RaceSubgraphData> {
     // If we have a template race all subgraph data from the referenced race
     // is added to our race.
@@ -162,12 +167,15 @@ async fn load_subgraphs(
         for data in data.subgraph_data.into_iter() {
             let map_form = |form| esp_loader.resolve_form(form, record.id).unwrap();
 
+            let bonemap = third_person_bonemap.clone();
+
             subgraphs.push(RaceSubgraphData {
                 actor_keywords: data.actor_keywords.into_iter().map(map_form).collect(),
                 target_keywords: data.target_keywords.into_iter().map(map_form).collect(),
                 behavior_graph: data.behavior_graph,
                 animation_paths: data.animation_paths,
                 flags: data.flags,
+                bonemap,
             });
         }
     }

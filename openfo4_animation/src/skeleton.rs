@@ -1,20 +1,31 @@
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::range::Range;
 
+use openfo4_common::collections::vec_map::Index;
 use openfo4_common::components::Transform;
+
+/// A unique identifier for a bone inside a [`Skeleton`].
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+pub struct BoneId(pub usize);
+
+impl Index for BoneId {
+    fn index(&self) -> usize {
+        self.0
+    }
+}
 
 #[derive(Clone, Debug, Default)]
 pub struct Skeleton {
     bones: Vec<Bone>,
     bind_poses: Vec<Transform>,
-    root_bones: Vec<usize>,
+    root_bones: Vec<BoneId>,
 }
 
 impl Skeleton {
     pub fn new(bones: Vec<Bone>) -> Self {
         for (index, bone) in bones.iter().enumerate() {
             assert_eq!(
-                bone.index, index,
+                bone.id.0, index,
                 "inconsistent bone order (this is not yet supported)"
             );
         }
@@ -24,7 +35,7 @@ impl Skeleton {
 
         for bone in &bones {
             for child in &bone.children {
-                parents.insert(child, bone.index);
+                parents.insert(child, bone.id);
             }
         }
 
@@ -32,15 +43,15 @@ impl Skeleton {
         let mut queue = VecDeque::new();
 
         for bone in &bones {
-            if !parents.contains_key(&bone.index) {
-                root_bones.push(bone.index);
-                queue.push_back(bone.index);
-                transforms.insert(bone.index, bone.transform);
+            if !parents.contains_key(&bone.id) {
+                root_bones.push(bone.id);
+                queue.push_back(bone.id);
+                transforms.insert(bone.id, bone.transform);
             }
         }
 
         while let Some(index) = queue.pop_front() {
-            let bone = &bones[index];
+            let bone = &bones[index.0];
             let mut transform = bone.transform;
 
             if let Some(parent) = parents.get(&index) {
@@ -54,7 +65,7 @@ impl Skeleton {
 
         let bind_poses: Vec<Transform> = bones
             .iter()
-            .map(|bone| *transforms.get(&bone.index).unwrap())
+            .map(|bone| *transforms.get(&bone.id).unwrap())
             .collect();
 
         debug_assert_eq!(bones.len(), bind_poses.len());
@@ -70,17 +81,21 @@ impl Skeleton {
         &self.bones
     }
 
+    pub fn bone_ids(&self) -> impl Iterator<Item = BoneId> {
+        (0..self.bones.len()).map(BoneId)
+    }
+
     /// Returns the bind pose transformation for the given `bone`.
-    pub fn bind_pose(&self, bone: usize) -> Option<Transform> {
-        self.bind_poses.get(bone).copied()
+    pub fn bind_pose(&self, bone: BoneId) -> Option<Transform> {
+        self.bind_poses.get(bone.0).copied()
     }
 }
 
 #[derive(Clone, Debug)]
 pub struct Bone {
-    pub index: usize,
+    pub id: BoneId,
     pub name: String,
-    pub children: Vec<usize>,
+    pub children: Vec<BoneId>,
     /// Transformation of the bone relative to the parent.
     pub transform: Transform,
 }
@@ -91,7 +106,7 @@ pub struct SkeletonMarker;
 #[derive(Clone, Debug)]
 pub struct SkeletonInstance {
     pub skeleton: Skeleton,
-    pub culled: HashSet<usize>,
+    pub culled: HashSet<BoneId>,
     pub transforms: BoneTransformHierarchy,
 }
 
@@ -139,24 +154,24 @@ impl BoneTransformHierarchy {
         }
 
         while let Some((index, parent)) = stack.pop() {
-            let bone = &skeleton.bones[index];
+            let bone = &skeleton.bones[index.0];
 
-            if visited[index] {
+            if visited[index.0] {
                 let end = local.len();
-                bones[bone.index].end = end;
+                bones[bone.id.0].end = end;
                 continue;
             }
 
-            visited[bone.index] = true;
+            visited[bone.id.0] = true;
 
             let index = local.len();
             local.push(bone.transform);
             global.push(Transform::IDENTITY);
             parents.push(parent);
-            bones[bone.index].start = index;
+            bones[bone.id.0].start = index;
 
             // Visit the node again after visiting all children.
-            stack.push((bone.index, parent));
+            stack.push((bone.id, parent));
 
             for child in &bone.children {
                 stack.push((*child, Some(index)));
@@ -179,22 +194,22 @@ impl BoneTransformHierarchy {
         }
     }
 
-    pub fn local(&self, bone: usize) -> Transform {
-        let Range { start, end: _ } = *self.bones.get(bone).unwrap();
+    pub fn local(&self, bone: BoneId) -> Transform {
+        let Range { start, end: _ } = *self.bones.get(bone.0).unwrap();
         self.local[start]
     }
 
     /// Returns the global [`Transform`] of the given `bone` relative to the skeleton root.
-    pub fn global(&self, bone: usize) -> Transform {
-        let Range { start, end: _ } = *self.bones.get(bone).unwrap();
+    pub fn global(&self, bone: BoneId) -> Transform {
+        let Range { start, end: _ } = *self.bones.get(bone.0).unwrap();
         self.global[start]
     }
 
     /// Sets the local [`Transform`] of the given `bone`.
     ///
     /// If the given `bone` does not exist, the operation is ignored.
-    pub fn set_local(&mut self, bone: usize, transform: Transform) {
-        let Some(Range { start, end }) = self.bones.get(bone).copied() else {
+    pub fn set_local(&mut self, bone: BoneId, transform: Transform) {
+        let Some(Range { start, end }) = self.bones.get(bone.0).copied() else {
             return;
         };
 
@@ -219,13 +234,13 @@ mod tests {
     use glam::Vec3;
     use openfo4_common::components::Transform;
 
-    use crate::skeleton::{Bone, BoneTransformHierarchy, Skeleton};
+    use crate::skeleton::{Bone, BoneId, BoneTransformHierarchy, Skeleton};
 
     fn make_bone<const N: usize>(index: usize, children: [usize; N]) -> Bone {
         Bone {
-            index,
+            id: BoneId(index),
             name: "".to_owned(),
-            children: children.into(),
+            children: children.map(|v| BoneId(v)).into(),
             transform: Transform::from_translation(Vec3::new(1.0, index as f32, 0.0)),
         }
     }
@@ -269,29 +284,29 @@ mod tests {
         );
 
         for index in 0..skeleton.bones.len() {
-            assert_eq!(hierarchy.local(index).translation.y, index as f32);
+            assert_eq!(hierarchy.local(BoneId(index)).translation.y, index as f32);
         }
 
-        assert_eq!(hierarchy.global(0).translation.x, 1.0);
-        assert_eq!(hierarchy.global(1).translation.x, 2.0);
-        assert_eq!(hierarchy.global(2).translation.x, 2.0);
-        assert_eq!(hierarchy.global(3).translation.x, 2.0);
-        assert_eq!(hierarchy.global(4).translation.x, 3.0);
-        assert_eq!(hierarchy.global(5).translation.x, 3.0);
-        assert_eq!(hierarchy.global(6).translation.x, 4.0);
-        assert_eq!(hierarchy.global(7).translation.x, 4.0);
-        assert_eq!(hierarchy.global(8).translation.x, 4.0);
-        assert_eq!(hierarchy.global(9).translation.x, 5.0);
-        assert_eq!(hierarchy.global(10).translation.x, 3.0);
-        assert_eq!(hierarchy.global(11).translation.x, 4.0);
-        assert_eq!(hierarchy.global(12).translation.x, 4.0);
+        assert_eq!(hierarchy.global(BoneId(0)).translation.x, 1.0);
+        assert_eq!(hierarchy.global(BoneId(1)).translation.x, 2.0);
+        assert_eq!(hierarchy.global(BoneId(2)).translation.x, 2.0);
+        assert_eq!(hierarchy.global(BoneId(3)).translation.x, 2.0);
+        assert_eq!(hierarchy.global(BoneId(4)).translation.x, 3.0);
+        assert_eq!(hierarchy.global(BoneId(5)).translation.x, 3.0);
+        assert_eq!(hierarchy.global(BoneId(6)).translation.x, 4.0);
+        assert_eq!(hierarchy.global(BoneId(7)).translation.x, 4.0);
+        assert_eq!(hierarchy.global(BoneId(8)).translation.x, 4.0);
+        assert_eq!(hierarchy.global(BoneId(9)).translation.x, 5.0);
+        assert_eq!(hierarchy.global(BoneId(10)).translation.x, 3.0);
+        assert_eq!(hierarchy.global(BoneId(11)).translation.x, 4.0);
+        assert_eq!(hierarchy.global(BoneId(12)).translation.x, 4.0);
 
-        hierarchy.set_local(5, Transform::from_translation(Vec3::Z));
+        hierarchy.set_local(BoneId(5), Transform::from_translation(Vec3::Z));
         for index in 0..skeleton.bones.len() {
             if index >= 5 && index <= 9 {
-                assert_eq!(hierarchy.global(index).translation.z, 1.0);
+                assert_eq!(hierarchy.global(BoneId(index)).translation.z, 1.0);
             } else {
-                assert_eq!(hierarchy.global(index).translation.z, 0.0);
+                assert_eq!(hierarchy.global(BoneId(index)).translation.z, 0.0);
             }
         }
     }

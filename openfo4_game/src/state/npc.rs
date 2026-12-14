@@ -1,4 +1,7 @@
+use std::sync::Arc;
+
 use hashbrown::{HashMap, HashSet};
+use openfo4_animation::BoneMap;
 use openfo4_core::ecs::Entity;
 use openfo4_core::path::DataPathBuf;
 use openfo4_core::record::RecordId;
@@ -116,6 +119,7 @@ pub struct RaceSubgraphData {
     pub behavior_graph: BString,
     pub animation_paths: Vec<BString>,
     pub flags: SubgraphFlags,
+    pub bonemap: Arc<BoneMap>,
 }
 
 #[derive(Clone, Debug)]
@@ -135,6 +139,7 @@ pub struct ActorAnimationGraph {
     pub target_keywords: Vec<RecordId>,
     pub flags: SubgraphFlags,
     pub search_paths: Vec<DataPathBuf>,
+    pub bonemap: Arc<BoneMap>,
 }
 
 #[derive(Clone, Debug)]

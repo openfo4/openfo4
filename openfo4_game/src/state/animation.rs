@@ -4,7 +4,7 @@ use std::time::Duration;
 use crossbeam::queue::SegQueue;
 use hashbrown::HashSet;
 use openfo4_animation::driver::AnimationDriver;
-use openfo4_animation::skeleton::SkeletonInstance;
+use openfo4_animation::skeleton::{BoneId, SkeletonInstance};
 use openfo4_animation::systems::update_animation;
 use openfo4_asset::AssetLoader;
 use openfo4_common::collections::slab::Slab;
@@ -130,6 +130,7 @@ pub fn update_actor_animation_graphs(world: &mut World, loader: &AssetLoader, po
                 character: &graphs.character,
                 subgraph_path: graph.behavior.clone(),
                 search_paths: &graph.search_paths,
+                bonemap: graph.bonemap.clone(),
             },
         ))
         .inspect_err(|err| {
@@ -190,7 +191,7 @@ define_slab_key! {
 pub struct SkeletonAnchor {
     pub entity: Entity,
     /// The bone ID where the entity is anchored.
-    pub bone: usize,
+    pub bone: BoneId,
 }
 
 #[derive(Clone, Debug, Default)]
