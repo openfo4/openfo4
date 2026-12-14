@@ -2133,3 +2133,83 @@ pub struct BSTweenerModifier {
     // Offset: 192
     pub time: f32,
 }
+
+#[derive(Clone, Debug, HkStruct)]
+#[signature(0x68a51d05)]
+pub struct DampingModifier {
+    // Offset: 0
+    pub parent: Modifier,
+    // Offset: 88
+    pub kp: f32,
+    // Offset: 92
+    pub ki: f32,
+    // Offset: 96
+    pub kd: f32,
+    // Offset: 100
+    pub enable_scalar_damping: bool,
+    // Offset: 101
+    pub enable_vector_daping: bool,
+    _pad0: [u8; 2],
+    // Offset: 104
+    pub raw_value: f32,
+    // Offset: 108
+    pub damped_value: f32,
+    // Offset: 112
+    pub raw_vector: Vec4,
+    // Offset: 128
+    pub damped_vector: Vec4,
+    // Offset: 144
+    pub vec_error_sum: Vec4,
+    // Offset: 160
+    pub vec_prev_error: Vec4,
+    // Offset: 176
+    pub error_sum: f32,
+    // Offset: 180
+    pub prev_error: f32,
+}
+
+#[derive(Clone, Debug, HkStruct)]
+#[signature(0x1c1623ad)]
+pub struct JigglerModifier {
+    // Offset: 0
+    pub parent: Modifier,
+    // Offset: 88
+    pub groups: Array<JigglerGroup>,
+    // Offset: 104
+    pub corrdinates: u8,
+    // Offset: 112
+    _current_velocitites_ws: Array<()>,
+    // Offset: 128
+    _current_velocitites: Array<()>,
+    // Offset: 144
+    pub time_step: f32,
+    // Offset: 148
+    pub init_next_modify: bool,
+}
+
+#[derive(Clone, Debug, HkStruct)]
+#[signature(0x99b14961)]
+pub struct JigglerGroup {
+    // Offset: 0
+    pub parent: Bindable,
+    // Offset: 48
+    pub bone_indices: Option<Ptr<BoneIndexArray>>,
+    // Offset: 56
+    pub mass: f32,
+    // Offset: 60
+    pub stiffness: f32,
+    // Offset: 64
+    pub damping: f32,
+    // Offset: 68
+    pub max_elongation: f32,
+    // Offset: 72
+    pub max_compression: f32,
+    // Offset: 76
+    pub propagate_to_children: bool,
+    // Offset: 77
+    pub affects_siblings: bool,
+    // Offset: 78
+    pub rotate_bones_for_skinning: bool,
+    // Offset: 79
+    _pad0: [u8; 5],
+}
