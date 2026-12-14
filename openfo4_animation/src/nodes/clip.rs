@@ -1,5 +1,7 @@
 use std::time::Duration;
 
+use openfo4_common::utils::DurationExt;
+
 use crate::animation::AnimationClipFlags;
 use crate::nodes::{Context, GraphNode};
 use crate::{ClipTrigger, Event, Value, ValueExpression};
@@ -38,16 +40,15 @@ impl GraphNode for Clip {
             .contains(AnimationClipFlags::TRIM_LAST_FRAME_IF_LOOPING)
             && self.looping
         {
-            anim_duration -= anim.frame_duration();
+            anim_duration = anim_duration.saturating_sub(anim.frame_duration());
         }
 
         let start_time = self.time;
 
         if self.looping {
-            // FIXME: Duration has no `Rem` impl?
-            self.time = Duration::from_secs_f64(
-                (self.time + delta).as_secs_f64() % anim_duration.as_secs_f64(),
-            );
+            self.time = (self.time + delta)
+                .checked_rem(anim_duration)
+                .unwrap_or_default()
         } else {
             // Clamp at the maximum time.
             self.time = Duration::min(self.time + delta, anim_duration)
