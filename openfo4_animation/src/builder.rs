@@ -505,6 +505,8 @@ impl BuildNode for HkObject {
             Self::DynamicAnimationTaggingGenerator(node) => node.dependencies(ctx),
             Self::BSTweenerModifier(node) => Ok(Vec::new()),
             Self::BSPassByTargetTriggerModifier(node) => Ok(Vec::new()),
+            Self::DampingModifier(node) => Ok(Vec::new()),
+            Self::JigglerModifier(node) => Ok(Vec::new()),
             x => todo!("{:?}", x),
             _ => todo!(),
         }
@@ -558,6 +560,8 @@ impl BuildNode for HkObject {
             Self::DynamicAnimationTaggingGenerator(node) => node.build(state),
             Self::BSTweenerModifier(node) => Ok(None),
             Self::BSPassByTargetTriggerModifier(node) => Ok(None),
+            Self::DampingModifier(node) => Ok(None),
+            Self::JigglerModifier(node) => Ok(None),
             _ => todo!(),
         }
     }

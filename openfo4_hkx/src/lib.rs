@@ -55,8 +55,8 @@ use thiserror::Error;
 
 use crate::behavior::{
     BSBoneSwitchGenerator, BSBoneSwitchGeneratorData, BSPassByTargetTriggerModifier,
-    BSRandomAlarmModifier, BSRootTwistModifier, BSTweenerModifier,
-    DynamicAnimationTaggingGenerator,
+    BSRandomAlarmModifier, BSRootTwistModifier, BSTweenerModifier, DampingModifier,
+    DynamicAnimationTaggingGenerator, JigglerGroup, JigglerModifier,
 };
 use crate::mesh::{ConvexShape, DynamicCompoundShape};
 use crate::skeleton::HandIkDriverInfo;
@@ -731,6 +731,9 @@ enum ClassSignature {
     DynamicAnimationTaggingGenerator,
     BSPassByTargetTriggerModifier,
     BSTweenerModifier,
+    DampingModifier,
+    JigglerGroup,
+    JigglerModifier,
 }
 
 impl ClassSignature {
@@ -845,6 +848,9 @@ impl ClassSignature {
             (BSBoneSwitchGeneratorData::ID, _) => Ok(Self::BSBoneSwitchGeneratorData),
             (BSPassByTargetTriggerModifier::ID, _) => Ok(Self::BSPassByTargetTriggerModifier),
             (BSTweenerModifier::ID, _) => Ok(Self::BSTweenerModifier),
+            (DampingModifier::ID, _) => Ok(Self::DampingModifier),
+            (JigglerModifier::ID, _) => Ok(Self::JigglerModifier),
+            (JigglerGroup::ID, _) => Ok(Self::JigglerGroup),
             _ => Err(Error {
                 kind: ErrorKind::UnknownClassName(
                     sig,
@@ -970,6 +976,9 @@ pub enum HkObject {
     DynamicAnimationTaggingGenerator(DynamicAnimationTaggingGenerator),
     BSPassByTargetTriggerModifier(BSPassByTargetTriggerModifier),
     BSTweenerModifier(BSTweenerModifier),
+    DampingModifier(DampingModifier),
+    JigglerGroup(JigglerGroup),
+    JigglerModifier(JigglerModifier),
     Ignored,
 }
 
@@ -1255,6 +1264,13 @@ impl Decode for HkObject {
             }
             ClassSignature::BSTweenerModifier => {
                 BSTweenerModifier::decode(reader).map(Self::BSTweenerModifier)
+            }
+            ClassSignature::DampingModifier => {
+                DampingModifier::decode(reader).map(Self::DampingModifier)
+            }
+            ClassSignature::JigglerGroup => JigglerGroup::decode(reader).map(Self::JigglerGroup),
+            ClassSignature::JigglerModifier => {
+                JigglerModifier::decode(reader).map(Self::JigglerModifier)
             }
         }
     }
