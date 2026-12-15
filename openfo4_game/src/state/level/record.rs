@@ -40,6 +40,7 @@ use crate::state::level::terrain::load_land;
 use crate::state::level::{LoadContext, TransientEntityId};
 use crate::state::npc::ObjectKeywords;
 use crate::state::terrain::{TerrainManager, TerrainRegion};
+use crate::systems::FacingDirection;
 use crate::systems::door::{Door, DoorState, PortalDoor};
 use crate::systems::equipment::{Equipment, equip_item};
 use crate::systems::global::GlobalProperties;
@@ -182,6 +183,9 @@ impl SpawnEntity {
 
         if let Some(data) = actor_data {
             data.instantiate(world, events, entity);
+            world
+                .insert_one(entity, FacingDirection(Transform::from(transform).rotation))
+                .unwrap();
         }
 
         world

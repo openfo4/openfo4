@@ -1,3 +1,4 @@
+mod camera;
 mod input;
 mod render;
 mod ui;
@@ -56,7 +57,9 @@ use render::physics_debug::{
     draw_cell_boundaries, draw_colliers, draw_skeletons, draw_translations,
 };
 
+use crate::camera::CameraState;
 use crate::input::EventMode;
+use crate::input::InputEvent;
 use crate::input::KeyMap;
 use crate::render::physics_debug::draw_physics_engine_objects;
 use crate::render::physics_debug::{
@@ -129,9 +132,8 @@ fn main() -> ExitCode {
     let ui_renderer = Arc::new(UiRenderer::new(&mut renderer));
     let egui_ctx = EguiContext::new(ui_renderer.clone());
 
-    let mut game =
+    let game =
         futures_lite::future::block_on(create_game(shared.clone(), pool, &data_dirs, config));
-    game.init_camera();
     let state = RenderState::new(
         renderer,
         RenderTarget::Window(window),
@@ -139,6 +141,8 @@ fn main() -> ExitCode {
         entities,
         gizmos,
     );
+
+    let camera = CameraState::new(&game.world);
 
     let app = App {
         game,
@@ -150,6 +154,7 @@ fn main() -> ExitCode {
         keymap: build_default_keymap(),
         key_events: Vec::new(),
         turn_events: Vec::new(),
+        camera,
     };
 
     wm.run(app);
@@ -277,7 +282,8 @@ struct App {
     ui_renderer: Arc<UiRenderer>,
     keymap: KeyMap,
     key_events: Vec<KeyboardInput>,
-    turn_events: Vec<ActorInputEvent>,
+    turn_events: Vec<InputEvent>,
+    camera: Option<CameraState>,
 }
 
 impl openfo4_window::App for App {
@@ -328,8 +334,10 @@ impl openfo4_window::App for App {
 
                 let yaw = Quat::from_axis_angle(Vec3::Y, -yaw);
                 let pitch = Quat::from_axis_angle(Vec3::X, -pitch);
-                self.turn_events.push(ActorInputEvent::TurnYaw(yaw));
-                self.turn_events.push(ActorInputEvent::TurnPitch(pitch));
+                self.turn_events
+                    .push(InputEvent::Actor(ActorInputEvent::TurnYaw(yaw)));
+                self.turn_events
+                    .push(InputEvent::Actor(ActorInputEvent::TurnPitch(pitch)));
             }
             _ => {}
         }
@@ -348,12 +356,25 @@ impl openfo4_window::App for App {
         let inputs = self.keymap.process(self.key_events.drain(..));
         if let Some(player) = self.game.get_player() {
             for input in inputs.chain(self.turn_events.drain(..)) {
-                self.game.send_actor_input(player, input);
+                if let Some(camera) = &mut self.camera
+                    && camera.send_input(&mut self.game, input)
+                {
+                    continue;
+                }
+
+                if let InputEvent::Actor(input) = input {
+                    self.game.send_actor_input(player, input);
+                }
             }
         }
 
         block_on(self.game.update());
-        self.state.sync(self.game.world());
+
+        if let Some(camera) = &mut self.camera {
+            camera.update(&mut self.game);
+        }
+
+        self.state.sync(self.game.world(), self.camera.as_ref());
 
         if self.ui_state.debug.draw_colliders {
             draw_colliers(self.game.world(), &self.state.gizmos);
@@ -414,70 +435,79 @@ fn build_default_keymap() -> KeyMap {
     keymap.insert(
         KeyCode::W,
         EventMode::Continous,
-        ActorInputEvent::Move {
+        InputEvent::Actor(ActorInputEvent::Move {
             direction: Direction::FRONT,
             speed: 1.0,
-        },
+        }),
     );
     keymap.insert(
         KeyCode::S,
         EventMode::Continous,
-        ActorInputEvent::Move {
+        InputEvent::Actor(ActorInputEvent::Move {
             direction: Direction::BACK,
             speed: 1.0,
-        },
+        }),
     );
     keymap.insert(
         KeyCode::A,
         EventMode::Continous,
-        ActorInputEvent::Move {
+        InputEvent::Actor(ActorInputEvent::Move {
             direction: Direction::LEFT,
             speed: 1.0,
-        },
+        }),
     );
     keymap.insert(
         KeyCode::D,
         EventMode::Continous,
-        ActorInputEvent::Move {
+        InputEvent::Actor(ActorInputEvent::Move {
             direction: Direction::RIGHT,
             speed: 1.0,
-        },
+        }),
     );
     keymap.insert(
         KeyCode::Q,
         EventMode::OnKeyDown,
-        ActorInputEvent::WeaponDraw,
+        InputEvent::Actor(ActorInputEvent::WeaponDraw),
     );
     keymap.insert(
         KeyCode::R,
         EventMode::OnKeyDown,
-        ActorInputEvent::WeaponReload,
+        InputEvent::Actor(ActorInputEvent::WeaponReload),
     );
-    keymap.insert(KeyCode::F, EventMode::OnKeyDown, ActorInputEvent::Activate);
+    keymap.insert(
+        KeyCode::F,
+        EventMode::OnKeyDown,
+        InputEvent::Actor(ActorInputEvent::Activate),
+    );
     keymap.insert(
         KeyCode::T,
         EventMode::OnKeyDown,
-        ActorInputEvent::WeaponAttack,
+        InputEvent::Actor(ActorInputEvent::WeaponAttack),
     );
     keymap.insert(
         KeyCode::Key1,
         EventMode::OnKeyDown,
-        ActorInputEvent::ToggleWalk,
+        InputEvent::Actor(ActorInputEvent::ToggleWalk),
     );
     keymap.insert(
         KeyCode::LControl,
         EventMode::OnKeyDown,
-        ActorInputEvent::ToggleSneak,
+        InputEvent::Actor(ActorInputEvent::ToggleSneak),
     );
     keymap.insert(
         KeyCode::LShift,
         EventMode::OnKeyDown,
-        ActorInputEvent::ToggleSprint,
+        InputEvent::Actor(ActorInputEvent::ToggleSprint),
     );
     keymap.insert(
         KeyCode::Tab,
         EventMode::OnKeyDown,
-        ActorInputEvent::ToggleFreeCamera,
+        InputEvent::ToggleFreeCamera,
+    );
+    keymap.insert(
+        KeyCode::V,
+        EventMode::OnKeyDown,
+        InputEvent::ToggleCameraMode,
     );
 
     keymap
