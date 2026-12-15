@@ -240,6 +240,8 @@ pub fn update_animation<T>(
                 continue;
             };
 
+            let weight = anim.blend_factor.get(index as u32);
+
             let transform_a = anim.animation.get(anim.a, *track as u32).unwrap();
             let transform_b = anim.animation.get(anim.b, *track as u32).unwrap();
             let mut transform = Transform::lerp(transform_a, transform_b, anim.s);
@@ -260,9 +262,9 @@ pub fn update_animation<T>(
             debug_assert_ne!(rotation.length(), 0.0);
             rotation = rotation.normalize();
 
-            translation += transform.translation;
-            rotation *= transform.rotation;
-            scale += transform.scale;
+            translation += transform.translation * weight;
+            rotation = rotation.slerp(rotation * transform.rotation, weight);
+            scale += transform.scale * weight;
         }
 
         // It is possible that bones exist that are not driven from animations
