@@ -10,11 +10,11 @@ use crate::{ClipTrigger, Event, Value, ValueExpression};
 pub struct Clip {
     pub path: String,
     pub triggers: Vec<ClipTrigger>,
-    pub looping: bool,
     pub speed: ValueExpression,
     pub time: Duration,
     pub crop_start: Duration,
     pub crop_end: Duration,
+    pub mode: ClipPlayMode,
 }
 
 impl GraphNode for Clip {
@@ -36,24 +36,33 @@ impl GraphNode for Clip {
         let speed = self.speed.eval(ctx.variables()).to_f32().unwrap();
         let delta = ctx.delta().mul_f32(speed);
 
+        let looping = matches!(self.mode, ClipPlayMode::Looping);
+
         let mut anim_duration = anim.duration.saturating_sub(self.crop_end);
         if anim
             .flags
             .contains(AnimationClipFlags::TRIM_LAST_FRAME_IF_LOOPING)
-            && self.looping
+            && looping
         {
             anim_duration = anim_duration.saturating_sub(anim.frame_duration());
         }
 
         let start_time = self.time;
 
-        if self.looping {
-            self.time = (self.time + delta)
-                .checked_rem(anim_duration)
-                .unwrap_or_default();
-        } else {
-            // Clamp at the maximum time.
-            self.time = Duration::min(self.time + delta, anim_duration);
+        match &self.mode {
+            ClipPlayMode::Once => {
+                // Clamp at the maximum time.
+                self.time = Duration::min(self.time + delta, anim_duration);
+            }
+            ClipPlayMode::Looping => {
+                self.time = (self.time + delta)
+                    .checked_rem(anim_duration)
+                    .unwrap_or_default();
+            }
+            ClipPlayMode::UserControlled { fraction } => {
+                let fraction = fraction.eval(ctx.variables()).to_f32().unwrap();
+                self.time = anim_duration.mul_f32(fraction.clamp(0.0, 1.0));
+            }
         }
 
         self.time = Duration::max(self.time, self.crop_start);
@@ -95,4 +104,11 @@ impl GraphNode for Clip {
             ctx.send_event(event);
         }
     }
+}
+
+#[derive(Clone, Debug)]
+pub enum ClipPlayMode {
+    Once,
+    Looping,
+    UserControlled { fraction: ValueExpression },
 }
