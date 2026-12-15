@@ -7,6 +7,7 @@ use crate::ui::debug::DebugState;
 use crate::ui::hud::HudState;
 use crate::ui::inventory::InventoryState;
 
+mod animation;
 pub mod console;
 pub mod debug;
 mod dialogue;
@@ -25,7 +26,7 @@ pub struct UiState {
 }
 
 pub fn draw_ui(ctx: &Context, state: &mut UiState, game: &mut GameState, renderer: &Renderer) {
-    debug::draw_debug_ui(ctx, &mut state.debug);
+    debug::draw_debug_ui(ctx, &mut state.debug, &game.world);
     hud::draw_hud(ctx, &mut state.hud, &game.world, &mut game.event_bus);
     inventory::draw_inventory(ctx, &mut state.inventory, &game.world, &mut game.event_bus);
     console::draw_console(ctx, &mut state.console, game);
