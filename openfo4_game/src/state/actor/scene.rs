@@ -6,7 +6,7 @@ use openfo4_core::WorldExt;
 use openfo4_core::ecs::{Entity, World};
 use openfo4_core::path::DataPathBuf;
 use openfo4_core::record::RecordId;
-use openfo4_esp::records::Race;
+use openfo4_esp::records::{Race, SubgraphPerspective};
 use openfo4_esp::{RecordData, RecordKind};
 use openfo4_physics::components::{Collider, CollisionLayer, RigidBody};
 use openfo4_physics::controller::CharacterController;
@@ -72,7 +72,15 @@ impl ActorScene {
         }
 
         let mut subgraphs = Vec::new();
-        for subgraph in load_subgraphs(esp, race_id, race, &character.third_person_bonemap).await {
+        for subgraph in load_subgraphs(
+            esp,
+            race_id,
+            race,
+            &character.third_person_bonemap,
+            &character.first_person_bonemap,
+        )
+        .await
+        {
             let search_paths = subgraph
                 .animation_paths
                 .iter()
@@ -140,6 +148,7 @@ async fn load_subgraphs(
     race_form: RecordId,
     race_data: &Race,
     third_person_bonemap: &Arc<BoneMap>,
+    first_person_bonemap: &Arc<BoneMap>,
 ) -> Vec<RaceSubgraphData> {
     // If we have a template race all subgraph data from the referenced race
     // is added to our race.
@@ -167,7 +176,10 @@ async fn load_subgraphs(
         for data in data.subgraph_data.into_iter() {
             let map_form = |form| esp_loader.resolve_form(form, record.id).unwrap();
 
-            let bonemap = third_person_bonemap.clone();
+            let bonemap = match data.flags.perspective {
+                SubgraphPerspective::First => first_person_bonemap.clone(),
+                SubgraphPerspective::Third => third_person_bonemap.clone(),
+            };
 
             subgraphs.push(RaceSubgraphData {
                 actor_keywords: data.actor_keywords.into_iter().map(map_form).collect(),
