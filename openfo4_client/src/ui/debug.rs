@@ -1,4 +1,7 @@
+use openfo4_animation::driver::AnimationDriver;
+use openfo4_core::ecs::World;
 use openfo4_egui::egui::{Context, Window};
+use openfo4_game::components::Player;
 
 #[derive(Clone, Debug, Default)]
 pub struct DebugState {
@@ -17,7 +20,7 @@ pub struct DebugState {
     pub draw_physics_objects: bool,
 }
 
-pub fn draw_debug_ui(ctx: &Context, state: &mut DebugState) {
+pub fn draw_debug_ui(ctx: &Context, state: &mut DebugState, world: &World) {
     Window::new("Debug").show(ctx, |ui| {
         ui.checkbox(
             &mut state.draw_gpu_memory_visualizer,
@@ -37,6 +40,12 @@ pub fn draw_debug_ui(ctx: &Context, state: &mut DebugState) {
             "Draw Planned AI Agent Paths",
         );
         ui.checkbox(&mut state.scripting_objects_open, "Scripting Objects");
-        ui.checkbox(&mut state.draw_physics_objects, "Draw Physics Objects")
+        ui.checkbox(&mut state.draw_physics_objects, "Draw Physics Objects");
+
+        if ui.button("Dump Player Graph").clicked() {
+            for (driver, _) in world.query::<(&AnimationDriver, &Player)>().iter() {
+                super::animation::dump_graph(&driver);
+            }
+        }
     });
 }

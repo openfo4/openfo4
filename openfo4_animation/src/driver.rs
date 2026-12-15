@@ -43,11 +43,11 @@ impl AnimationDriver {
         &self.graph
     }
 
-    pub(crate) fn active_nodes(&self) -> Vec<usize> {
+    pub fn active_nodes(&self) -> Vec<usize> {
         self.active_nodes.keys().copied().collect()
     }
 
-    pub(crate) fn global_weight(&self, node: NodeId) -> Option<&BoneWeights> {
+    pub fn global_weight(&self, node: NodeId) -> Option<&BoneWeights> {
         self.properties.global_weight.get(&node)
     }
 
