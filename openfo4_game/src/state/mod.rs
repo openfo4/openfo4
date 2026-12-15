@@ -12,7 +12,6 @@ pub mod level;
 pub mod npc;
 pub mod terrain;
 
-use std::f32::consts::PI;
 use std::mem::DropGuard;
 use std::pin::pin;
 use std::sync::Arc;
@@ -20,7 +19,6 @@ use std::time::{Duration, Instant};
 
 use esp::EspLoader;
 use futures::{FutureExt, select_biased};
-use glam::{IVec2, Vec3};
 use level::Level;
 use openfo4_asset::AssetLoader;
 use openfo4_audio::AudioManager;
@@ -33,8 +31,7 @@ use parking_lot::Mutex;
 
 use crate::TaskPoolSet;
 use crate::assets::init_asset_loader;
-use crate::cell::CellId;
-use crate::components::{Camera, NiTransform, Player, PlayerPerspective, WorldSpace};
+use crate::components::{Player, PlayerPerspective, WorldSpace};
 use crate::config::Config;
 use crate::interval::Interval;
 use crate::loader::FileLoader;
@@ -51,11 +48,8 @@ use crate::systems::accel::AccelerationStructure;
 use crate::systems::activation::update_player_looking_at_target;
 use crate::systems::ai::AiSystem;
 use crate::systems::animation_sync::{bounce_animation_events, update_animation_parameters};
-use crate::systems::camera::CameraMode;
 use crate::systems::conditions::ConditionCompiler;
-use crate::systems::controller::{
-    InputControllerMask, apply_player_movements, update_facing_direction,
-};
+use crate::systems::controller::{InputControllerMask, apply_player_movements};
 use crate::systems::door::DoorSystem;
 use crate::systems::global::{Difficulty, GameRules, GameSettings, GlobalProperties, PlayTime};
 use crate::systems::hierarchy::TransformHierarchyCache;
@@ -214,19 +208,6 @@ impl GameState {
         }
     }
 
-    pub fn init_camera(&mut self) {
-        // let offset = Vec2::new(2.0, 7.0) * 4096.0 * NIF_TO_METERS;
-        let offset = CellId(IVec2::new(2, 7)).min();
-        let offset = NiTransform::from_translation(offset.extend(0.0));
-        self.world.spawn((
-            Transform::from(offset).looking_at(Vec3::ZERO, Vec3::Y),
-            Camera {
-                fov: PI / 4.0,
-                mode: CameraMode::Free,
-            },
-        ));
-    }
-
     pub async fn update(&mut self) {
         let _span = trace_span!("GameState::update").entered();
 
@@ -252,7 +233,6 @@ impl GameState {
 
         despawn_expired(&mut self.world);
 
-        update_facing_direction(&mut self.world);
         apply_player_movements(&mut self.world);
         update_trigger_box_contacts(&mut self.world, &mut self.event_bus);
 
@@ -263,10 +243,6 @@ impl GameState {
             &mut self.event_bus,
             &mut self.animation,
         );
-
-        // systems::ni_transform::compute_transform_from_ni_transform(&mut self.world);
-        // systems::ni_transform::compute_cell_ids_from_ni_transform(&mut self.world);
-        // systems::hierarchy::compute_global_transform(&mut self.world);
 
         self.executor.update(
             &mut self.world,
@@ -336,8 +312,6 @@ impl GameState {
         );
         self.physics.step(&mut self.world);
 
-        systems::camera::update_camera_transform(&mut self.world);
-
         systems::nif_animation::start_nif_animation_sequences(&mut self.world, &self.event_bus);
 
         self.executor
@@ -366,7 +340,6 @@ impl GameState {
             actor,
             event,
         );
-        systems::camera::handle_free_camera(&mut self.world, event);
 
         if matches!(event, ActorInputEvent::Activate) {
             systems::activation::handle_activation_inputs(
@@ -392,7 +365,6 @@ impl GameState {
         let entity = res.unwrap();
         let e = entity.entity();
 
-        systems::camera::attach_camera(&mut self.world, entity.entity());
         self.world
             .insert(
                 entity.entity(),

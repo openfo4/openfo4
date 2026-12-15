@@ -1,18 +1,16 @@
-use glam::{Quat, Vec3};
+use glam::Vec3;
 use openfo4_common::components::Transform;
 use openfo4_core::Frozen;
 use openfo4_core::ecs::{CommandBuffer, Entity, World};
 use openfo4_core::events::EventBus;
-use openfo4_core::transform::ConvertCoordinateSystem;
 use openfo4_physics::components::ColliderShape;
 use slab::Slab;
 
-use crate::components::{Camera, MovementState, Player};
+use crate::components::{MovementState, Player};
 use crate::state::actions::Action;
 use crate::state::anim_starter::AnimationSystem;
 use crate::state::inputs::ActorInputEvent;
 use crate::state::npc::ActorMovementSpeeds;
-use crate::systems::camera::{CameraMode, CameraOffset, PlayerControlled};
 use crate::systems::movement::{MovementDirection, MovementSpeed};
 use crate::systems::scripting::Executor;
 use crate::systems::{
@@ -27,12 +25,7 @@ pub fn handle_inputs(
     actor: Entity,
     input: ActorInputEvent,
 ) {
-    for camera in world.query_mut::<&Camera>() {
-        if matches!(camera.mode, CameraMode::Free) {
-            return;
-        }
-    }
-
+    let mut commands = CommandBuffer::new();
     let mut actions = Vec::new();
 
     enum DeferredAction {
@@ -44,12 +37,11 @@ pub fn handle_inputs(
         Land,
     }
 
-    for (entity, mut transform, mut offset, _, mut state) in world
+    for (entity, mut transform, mut facing_dir, mut state) in world
         .query::<(
             Entity,
             &mut Transform,
-            &mut CameraOffset,
-            &PlayerControlled,
+            &mut FacingDirection,
             &mut PlayerControlState,
         )>()
         .iter()
@@ -60,9 +52,10 @@ pub fn handle_inputs(
             }
             ActorInputEvent::TurnYaw(yaw) => {
                 transform.rotation = (yaw * transform.rotation).normalize();
+                facing_dir.0 = (yaw * facing_dir.0).normalize();
             }
             ActorInputEvent::TurnPitch(pitch) => {
-                offset.rotation = (offset.rotation * pitch).normalize();
+                facing_dir.0 = (facing_dir.0 * pitch).normalize();
             }
             ActorInputEvent::ToggleSneak => {
                 let action = if state.sneaking {
@@ -102,6 +95,9 @@ pub fn handle_inputs(
             ActorInputEvent::WeaponAttack => {
                 events.send(GunFireRequest { actor });
             }
+            ActorInputEvent::SetPerspective(perspective) => {
+                commands.insert_one(entity, perspective);
+            }
             _ => (),
         }
     }
@@ -130,15 +126,8 @@ pub fn handle_inputs(
             DeferredAction::Land => state.jumping = false,
         }
     }
-}
 
-pub fn update_facing_direction(world: &mut World) {
-    for (_, mut facing_dir, transform, offset) in world
-        .query::<(Entity, &mut FacingDirection, &Transform, &CameraOffset)>()
-        .iter()
-    {
-        facing_dir.0 = transform.rotation * Quat::IDENTITY.to_nif() * offset.rotation;
-    }
+    commands.run_on(world);
 }
 
 pub fn apply_player_movements(world: &mut World) {

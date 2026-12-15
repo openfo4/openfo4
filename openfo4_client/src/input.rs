@@ -5,11 +5,11 @@ use openfo4_input::keyboard::{KeyCode, KeyboardInput};
 #[derive(Clone, Debug, Default)]
 pub struct KeyMap {
     keys: HashMap<KeyCode, KeyState>,
-    events: Vec<ActorInputEvent>,
+    events: Vec<InputEvent>,
 }
 
 impl KeyMap {
-    pub fn insert(&mut self, key: KeyCode, mode: EventMode, event: ActorInputEvent) {
+    pub fn insert(&mut self, key: KeyCode, mode: EventMode, event: InputEvent) {
         self.keys.insert(
             key,
             KeyState {
@@ -20,7 +20,7 @@ impl KeyMap {
         );
     }
 
-    pub fn process<I>(&mut self, events: I) -> impl Iterator<Item = ActorInputEvent>
+    pub fn process<I>(&mut self, events: I) -> impl Iterator<Item = InputEvent>
     where
         I: Iterator<Item = KeyboardInput>,
     {
@@ -58,7 +58,7 @@ impl KeyMap {
 #[derive(Clone, Debug)]
 struct KeyState {
     is_pressed: bool,
-    event: ActorInputEvent,
+    event: InputEvent,
     mode: EventMode,
 }
 
@@ -68,4 +68,11 @@ pub enum EventMode {
     OnKeyDown,
     /// Dispatch an event continously while the key is down.
     Continous,
+}
+
+#[derive(Copy, Clone, Debug)]
+pub enum InputEvent {
+    Actor(ActorInputEvent),
+    ToggleFreeCamera,
+    ToggleCameraMode,
 }

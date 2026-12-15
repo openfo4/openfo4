@@ -10,7 +10,7 @@ use openfo4_core::hierarchy::Children;
 use openfo4_physics::components::{Collider, CollisionLayer};
 use openfo4_physics::{PhysicsPipeline, QueryFilter};
 
-use crate::components::{Camera, Player};
+use crate::components::{Player, PlayerCameraTransform};
 use crate::events::combat::{BodyPartCrippleEvent, ReachedZeroHealthEvent};
 use crate::render::{DespawnAt, HitscanRaycast};
 use crate::state::actions::Action;
@@ -131,15 +131,7 @@ pub fn handle_weapon_fire_events(
 
         let facing_dir = entity.get::<&FacingDirection>().unwrap();
         let mut inventory = entity.get::<&mut Inventory>().unwrap();
-
-        let Some(camera_transform) = world
-            .query::<(&GlobalTransform, &Camera)>()
-            .iter()
-            .next()
-            .map(|v| *v.0)
-        else {
-            return;
-        };
+        let camera_transform = entity.get::<&PlayerCameraTransform>().unwrap().0;
 
         for (_, item) in inventory.items_mut() {
             let ItemData::Weapon(weapon) = &mut item.data else {
@@ -190,7 +182,7 @@ pub fn handle_weapon_fire_events(
                 * -Vec3::Z;
 
             let ray = Ray {
-                origin: camera_transform.0.translation,
+                origin: camera_transform.translation,
                 direction,
             };
             let max_toi = 1000.0;

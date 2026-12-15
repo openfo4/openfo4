@@ -11,7 +11,6 @@ pub mod actor_value;
 pub mod ai;
 pub mod aim;
 pub mod animation_sync;
-pub mod camera;
 pub mod combat;
 pub mod conditions;
 pub mod controller;
@@ -42,6 +41,7 @@ pub struct PlayerControlState {
     pub jumping: bool,
 }
 
+/// The absolute looking direction of an actor in worldspcae.
 #[derive(Copy, Clone, Debug, Default)]
 pub struct FacingDirection(pub Quat);
 
