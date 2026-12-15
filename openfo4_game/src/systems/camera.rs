@@ -99,7 +99,7 @@ pub fn handle_free_camera(world: &mut World, event: ActorInputEvent) {
                     if let Some(entity) = entity {
                         camera.mode = CameraMode::Third {
                             entity,
-                            distance: CAMERA_DISTANCE_MIN,
+                            distance: CAMERA_DISTANCE_MIN * 0.0,
                         };
                     }
                 }

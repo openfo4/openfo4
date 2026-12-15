@@ -8,15 +8,19 @@ use openfo4_asset::AssetLoader;
 use openfo4_common::components::{Axis, Transform};
 use openfo4_core::ecs::{Entity, World};
 use openfo4_core::hierarchy::Children;
-use openfo4_core::path::DataPathBuf;
+use openfo4_core::path::{DataPath, DataPathBuf};
 use openfo4_esp::records::Race;
 use openfo4_hkx::behavior::VariableType;
+use openfo4_hkx::character::CharacterData;
 use openfo4_hkx::{HkObject, HkxFile};
 use openfo4_physics::components::{Capsule, ColliderShape};
+use thiserror::Error;
 
+use crate::assets;
 use crate::assets::data_file::DataFile;
 use crate::assets::nif::NIF_TO_METERS;
 use crate::state::actor::skeleton::{ActorSkeleton, SkeletonConfig};
+use crate::state::hardcoded::{FIRST_PERSON_DIR, FIRST_PERSON_PROJECT_FILE_SUFFIX};
 use crate::state::npc::BodyPartBone;
 
 #[derive(Clone, Debug)]
@@ -82,94 +86,13 @@ pub async fn load_character(
     let mut project_path = hkx_project.to_owned();
     project_path.push_front("meshes");
 
-    let project = loader
-        .load::<DataFile<HkxFile>, _>(&project_path)
-        .await
-        .unwrap();
-    let project = project
-        .iter()
-        .find_map(|obj| match obj {
-            HkObject::ProjectData(data) => Some(data),
-            _ => None,
-        })
-        .ok_or(Error::NoProjectData)?;
+    let project = Project::load(loader, &project_path).await.unwrap();
+    let character_path = project.character_path.ok_or(Error::NoCharacterFilenames)?;
 
-    let character_filename = project
-        .string_data
-        .character_filenames
-        .get(0)
-        .ok_or(Error::NoCharacterFilenames)?;
+    let mut character = Character::load(loader, &character_path).await;
 
-    let root_path = project_path.parent().unwrap();
-
-    let mut character_path = project_path.parent().unwrap().to_owned();
-    character_path.push(&**character_filename);
-
-    let character_file = loader
-        .load::<DataFile<HkxFile>, _>(&character_path)
-        .await
-        .unwrap();
-    let character = character_file
-        .iter()
-        .find_map(|obj| match obj {
-            HkObject::CharacterData(data) => Some(data),
-            _ => None,
-        })
-        .unwrap();
-
-    let mut props = HashMap::new();
-
-    let vals = character.character_property_values.as_ref().unwrap();
-
-    for ((name, info), data) in character
-        .string_data
-        .character_property_names
-        .iter()
-        .zip(character.character_property_infos.iter())
-        .zip(
-            character
-                .character_property_values
-                .as_ref()
-                .unwrap()
-                .word_variable_values
-                .iter(),
-        )
-    {
-        let value = match info.type_ {
-            VariableType::Invalid => Value::None,
-            VariableType::Bool => Value::Bool(data.value == 0),
-            VariableType::Int16 => Value::I16(data.value as i16),
-            VariableType::Int32 => Value::I32(data.value),
-            VariableType::Real => Value::F32(f32::from_bits(data.value as u32)),
-            VariableType::Pointer => {
-                let ptr = &vals.variant_variable_values[data.value as usize];
-
-                match character_file.get(ptr.unwrap()) {
-                    Some(HkObject::BoneWeightArray(weights)) => {
-                        Value::BoneWeights(weights.bone_weights.to_vec())
-                    }
-                    Some(object) => {
-                        tracing::warn!(
-                            "unknown character pointer property {:?} in {}; ignoring",
-                            object,
-                            character_path,
-                        );
-
-                        continue;
-                    }
-                    None => todo!(),
-                }
-            }
-            _ => todo!(),
-        };
-
-        props.insert(name.clone(), value);
-    }
-
-    let controller = &character.character_controller_setup.rigid_body_setup;
-
-    let height = controller.shape_setup.capsule_height / NIF_TO_METERS;
-    let radius = controller.shape_setup.capsule_radius / NIF_TO_METERS;
+    let height = character.controller_capsule_height / NIF_TO_METERS;
+    let radius = character.controller_capsule_radius / NIF_TO_METERS;
 
     let controller_offset = Transform {
         translation: Vec3::new(0.0, 0.0, height / 2.0),
@@ -184,18 +107,128 @@ pub async fn load_character(
         radius: radius / 2.0,
     });
 
-    let behavior_filename = root_path.join(&*character.string_data.behavior_filename);
+    let root_path = project_path.parent().unwrap();
+    let behavior_path = root_path.join(&*character.behavior_filename);
+
+    let name = root_path.file_name().unwrap();
+
+    // The first person project will be at `_1stperson/NAME_firstpersonbase.hkx` where
+    // `NAME` is name of the directory that the non-first person project is.
+    // For example: `meshes/actors/character/_1stperson/character_firstpersonbase.hkx`.
+    let filename = format!("{}{}", name, FIRST_PERSON_PROJECT_FILE_SUFFIX);
+    let fps_project_path = root_path.join(FIRST_PERSON_DIR).join(&*filename);
+
+    let mut first_person_bonemap = None;
+    match Project::load(loader, &fps_project_path).await {
+        Ok(proj) => {
+            if let Some(path) = proj.character_path {
+                let char = Character::load(loader, &path).await;
+                character.props.extend(char.props);
+
+                let fps_root = fps_project_path.parent().unwrap();
+                let mut skeleton_path = fps_root.join(&*char.skeleton_filename);
+                skeleton_path.set_extension("hkx");
+
+                let fps_skeleton = loader
+                    .load::<DataFile<HkxFile>, _>(&skeleton_path)
+                    .await
+                    .unwrap();
+                for obj in fps_skeleton.iter() {
+                    if let HkObject::Skeleton(obj) = obj
+                        && obj.name == "Root"
+                    {
+                        let mut bonemap = BoneMap::new();
+
+                        for (index, bone) in obj.bones.iter().enumerate() {
+                            let Some(bone) = skeleton
+                                .skeleton
+                                .bones()
+                                .iter()
+                                .find(|b| b.name.to_lowercase() == bone.name.to_lowercase())
+                            else {
+                                continue;
+                            };
+
+                            bonemap.insert(index, bone.id);
+                        }
+
+                        first_person_bonemap = Some(bonemap);
+                    }
+                }
+            }
+        }
+        Err(ProjectError::Io(assets::Error::NotFound)) => {}
+        Err(err) => {
+            todo!("{}", err);
+        }
+    }
 
     Ok(ActorCharacter {
+        first_person_bonemap: Arc::new(
+            first_person_bonemap.unwrap_or_else(|| skeleton.bonemap.clone()),
+        ),
         third_person_bonemap: Arc::new(skeleton.bonemap.clone()),
-        behavior_filename,
+        behavior_filename: behavior_path,
         skeleton,
         controller_offset,
         controller_shape,
-        props,
+        props: character.props,
         root_path: root_path.to_owned(),
         body_parts: Vec::new(),
     })
+}
+
+fn extract_character_properties(
+    file: &HkxFile,
+    char: &CharacterData,
+    path: &DataPath,
+) -> HashMap<String, Value> {
+    let vals = char.character_property_values.as_ref().unwrap();
+
+    let names = char.string_data.character_property_names.iter();
+    let infos = char.character_property_infos.iter();
+    let words = char
+        .character_property_values
+        .as_ref()
+        .unwrap()
+        .word_variable_values
+        .iter();
+
+    let mut props = HashMap::new();
+
+    for ((name, info), data) in names.zip(infos).zip(words) {
+        let value = match info.type_ {
+            VariableType::Invalid => Value::None,
+            VariableType::Bool => Value::Bool(data.value == 0),
+            VariableType::Int16 => Value::I16(data.value as i16),
+            VariableType::Int32 => Value::I32(data.value),
+            VariableType::Real => Value::F32(f32::from_bits(data.value as u32)),
+            VariableType::Pointer => {
+                let ptr = &vals.variant_variable_values[data.value as usize];
+
+                match file.get(ptr.unwrap()) {
+                    Some(HkObject::BoneWeightArray(weights)) => {
+                        Value::BoneWeights(weights.bone_weights.to_vec())
+                    }
+                    Some(object) => {
+                        tracing::warn!(
+                            "unknown character pointer property {:?} in {}; ignoring",
+                            object,
+                            path,
+                        );
+
+                        continue;
+                    }
+                    None => todo!(),
+                }
+            }
+            _ => todo!(),
+        };
+
+        props.insert(name.clone(), value);
+    }
+
+    props
 }
 
 #[derive(Clone, Debug)]
@@ -208,6 +241,7 @@ pub struct ActorCharacter {
     pub body_parts: Vec<BodyPartBoneProps>,
     pub skeleton: ActorSkeleton,
     pub third_person_bonemap: Arc<BoneMap>,
+    pub first_person_bonemap: Arc<BoneMap>,
 }
 
 impl ActorCharacter {
@@ -296,4 +330,81 @@ impl ActorCharacter {
 pub struct BodyPartBoneProps {
     pub id: u32,
     pub start_bone: String,
+}
+
+/// A hkx project file.
+#[derive(Clone, Debug)]
+struct Project {
+    character_path: Option<DataPathBuf>,
+}
+
+impl Project {
+    pub async fn load(loader: &AssetLoader, path: &DataPath) -> Result<Self, ProjectError> {
+        let project = loader
+            .load::<DataFile<HkxFile>, _>(path)
+            .await
+            .map_err(ProjectError::Io)?;
+
+        let data = project
+            .iter()
+            .find_map(|data| match data {
+                HkObject::ProjectData(data) => Some(data),
+                _ => None,
+            })
+            .ok_or(ProjectError::NoProjectData)?;
+
+        let root = path.parent().unwrap();
+        let character_path = match data.string_data.character_filenames.first() {
+            Some(filename) => Some(root.join(&**filename)),
+            None => None,
+        };
+
+        Ok(Self { character_path })
+    }
+}
+
+#[derive(Debug, Error)]
+enum ProjectError {
+    #[error("{0}")]
+    Io(assets::Error),
+    #[error("file has no project data")]
+    NoProjectData,
+}
+
+/// A hkx character file.
+#[derive(Clone, Debug)]
+struct Character {
+    props: HashMap<String, Value>,
+    controller_capsule_height: f32,
+    controller_capsule_radius: f32,
+    behavior_filename: String,
+    skeleton_filename: String,
+}
+
+impl Character {
+    pub async fn load(loader: &AssetLoader, path: &DataPath) -> Self {
+        let file = loader.load::<DataFile<HkxFile>, _>(path).await.unwrap();
+
+        let data = file
+            .iter()
+            .find_map(|obj| match obj {
+                HkObject::CharacterData(data) => Some(data),
+                _ => None,
+            })
+            .unwrap();
+
+        let props = extract_character_properties(&file, data, path);
+
+        let controller = &data.character_controller_setup.rigid_body_setup;
+        let controller_capsule_height = controller.shape_setup.capsule_height;
+        let controller_capsule_radius = controller.shape_setup.capsule_radius;
+
+        Self {
+            props,
+            controller_capsule_height,
+            controller_capsule_radius,
+            behavior_filename: data.string_data.behavior_filename.clone(),
+            skeleton_filename: data.string_data.rig_name.clone(),
+        }
+    }
 }

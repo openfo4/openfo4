@@ -227,3 +227,6 @@ pub const PLAYER_WORLDSPACE: WorldSpace = WorldSpace {
 
 /// The cell where we will mark the initial [`PLACED_ACTOR_PLAYER_REF`] as spawning.
 const PLAYER_REF_HOLDING_CELL: RecordId = RecordId::new(HARDCODED_MODULE_ID, FormId(0xff_00_00_00));
+
+pub const FIRST_PERSON_DIR: &str = "_1stperson";
+pub const FIRST_PERSON_PROJECT_FILE_SUFFIX: &str = "_firstpersonbase.hkx";

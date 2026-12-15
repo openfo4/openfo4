@@ -240,3 +240,10 @@ pub(crate) struct EditorLocation {
     pub worldspace: WorldSpace,
     pub cell: CellId,
 }
+
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub enum PlayerPerspective {
+    First,
+    #[default]
+    Third,
+}
