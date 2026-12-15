@@ -3,13 +3,15 @@ use std::time::Duration;
 use openfo4_hkx::behavior::{ClipGenerator, PlaybackMode};
 
 use crate::builder::{BuildNode, BuilderContext, Error, UnknownVariableName, parse_event};
-use crate::nodes::clip::Clip;
+use crate::nodes::clip::{Clip, ClipPlayMode};
 use crate::nodes::{Node, NodeInner};
 use crate::{ClipTrigger, Value, ValueExpression};
 
 impl BuildNode for ClipGenerator {
     fn build(&self, ctx: &mut BuilderContext<'_>) -> Result<Option<Node>, Error> {
         let mut speed = ValueExpression::Const(Value::F32(self.playback_speed));
+        let mut user_controlled_time_fraction =
+            ValueExpression::Const(Value::F32(self.user_controlled_time_fraction));
 
         if let Some(set) = &self.parent.node.bindable.variable_binding_set {
             for binding in &*set.bindings {
@@ -21,7 +23,9 @@ impl BuildNode for ClipGenerator {
                     "playbackSpeed" => {
                         speed = ValueExpression::Variable(variable);
                     }
-                    "userControlledTimeFraction" => {}
+                    "userControlledTimeFraction" => {
+                        user_controlled_time_fraction = ValueExpression::Variable(variable);
+                    }
                     name => {
                         return Err(Error::UnknownVariableName(UnknownVariableName {
                             class: "hkbClipGenerator",
@@ -72,16 +76,25 @@ impl BuildNode for ClipGenerator {
         let crop_start = Duration::from_secs_f32(self.crop_start_amount_local_time);
         let crop_end = Duration::from_secs_f32(self.crop_end_amount_local_time);
 
+        let mode = match self.mode {
+            PlaybackMode::Single => ClipPlayMode::Once,
+            PlaybackMode::Looping => ClipPlayMode::Looping,
+            PlaybackMode::UserControlled => ClipPlayMode::UserControlled {
+                fraction: user_controlled_time_fraction,
+            },
+            x => todo!("{:?}", x),
+        };
+
         Ok(Some(Node {
             name: format!("{} {}", self.parent.node.name, animation_name),
             inner: NodeInner::Clip(Clip {
                 path: self.animation_name.clone(),
                 triggers,
-                looping: matches!(self.mode, PlaybackMode::Looping),
                 speed,
                 time: Duration::ZERO,
                 crop_start,
                 crop_end,
+                mode,
             }),
         }))
     }
