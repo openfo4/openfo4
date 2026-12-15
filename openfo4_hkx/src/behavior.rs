@@ -2174,7 +2174,7 @@ pub struct JigglerModifier {
     // Offset: 0
     pub parent: Modifier,
     // Offset: 88
-    pub groups: Array<JigglerGroup>,
+    pub groups: Array<Ptr<JigglerGroup>>,
     // Offset: 104
     pub corrdinates: u8,
     // Offset: 112
