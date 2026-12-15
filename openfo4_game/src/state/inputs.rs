@@ -1,5 +1,7 @@
 use glam::{Quat, Vec3};
 
+use crate::components::PlayerPerspective;
+
 #[derive(Copy, Clone, Debug)]
 pub enum ActorInputEvent {
     /// Move the actor in the given [`Direction`].
@@ -27,7 +29,7 @@ pub enum ActorInputEvent {
     WeaponReload,
     /// Activate the currently facing entity.
     Activate,
-    ToggleFreeCamera,
+    SetPerspective(PlayerPerspective),
 }
 
 #[derive(Copy, Clone, Debug)]
@@ -46,7 +48,7 @@ impl Direction {
     /// The direction associated with right.
     pub const RIGHT: Self = Self(Vec3::X);
 
-    pub(crate) fn to_vec3(self) -> Vec3 {
+    pub fn to_vec3(self) -> Vec3 {
         self.0
     }
 }

@@ -9,14 +9,7 @@ use openfo4_core::transform::ConvertCoordinateSystem;
 use openfo4_esp::records::PositionRotation;
 
 use crate::cell::CellId;
-use crate::systems::camera::CameraMode;
 use crate::systems::inventory::ItemStack;
-
-#[derive(Copy, Clone, Debug)]
-pub struct Camera {
-    pub mode: CameraMode,
-    pub fov: f32,
-}
 
 #[derive(Copy, Clone, Debug, Default, PartialEq)]
 pub struct NiTransform(Transform);
@@ -247,3 +240,7 @@ pub enum PlayerPerspective {
     #[default]
     Third,
 }
+
+/// The position where the camera of this player is located.
+#[derive(Copy, Clone, Debug)]
+pub struct PlayerCameraTransform(pub Transform);

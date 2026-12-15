@@ -5,7 +5,7 @@ use openfo4_animation::skeleton::SkeletonInstance;
 use openfo4_common::components::{Axis, Color, GlobalTransform, PointLight, Transform};
 use openfo4_core::ecs::World;
 use openfo4_game::cell::CellId;
-use openfo4_game::components::{Camera, NiTransform, Player, TriggerBox, WorldSpace};
+use openfo4_game::components::{NiTransform, Player, TriggerBox, WorldSpace};
 use openfo4_game::render::HitscanRaycast;
 use openfo4_game::state::GameState;
 use openfo4_game::state::npc::BodyPartBone;
@@ -117,7 +117,7 @@ pub fn draw_translations(world: &World, gizmos: &Gizmos) {
 }
 
 pub fn draw_cell_boundaries(world: &World, gizmos: &Gizmos) {
-    for (transform, _) in world.query::<(&GlobalTransform, &Camera)>().iter() {
+    for (transform, _) in world.query::<(&GlobalTransform, &Player)>().iter() {
         let transform = transform.0;
         let cell = CellId::from(NiTransform::from(transform));
 

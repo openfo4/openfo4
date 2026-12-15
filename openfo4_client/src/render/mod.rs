@@ -8,15 +8,15 @@ use hashbrown::HashMap;
 use hashbrown::HashSet;
 use openfo4_common::components::AmbientLight as AmbientLightComp;
 use openfo4_common::components::DirectionalLight as DirectionalLightComp;
+use openfo4_common::components::GlobalTransform;
 use openfo4_common::components::PointLight as PointLightComp;
-use openfo4_common::components::{GlobalTransform, Transform};
 use openfo4_core::ecs::{Entity, World};
 use openfo4_core_pipeline::camera::{Camera, Projection};
 use openfo4_core_pipeline::entities::{
     CameraHandle, Entities, LightHandle, Object, ObjectHandle, SceneHandle,
 };
 use openfo4_core_pipeline::lights::{AmbientLight, DirectionalLight, Light, PointLight};
-use openfo4_game::components::{Camera as CameraComp, WorldSpace};
+use openfo4_game::components::WorldSpace;
 use openfo4_game::render::RenderObject;
 use openfo4_game::shared::SharedState;
 use openfo4_gizmos::Gizmos;
@@ -24,10 +24,11 @@ use openfo4_render::RenderTarget;
 use openfo4_render::Renderer;
 use openfo4_tracing::trace_span;
 
+use crate::camera::CameraState;
+
 pub struct RenderState {
     entities: Entities,
     pub renderer: Renderer,
-    cameras: HashMap<Entity, CameraHandle>,
     target: RenderTarget,
     pub target_size: UVec2,
     shared: Arc<SharedState>,
@@ -41,6 +42,8 @@ pub struct RenderState {
     objects: HashMap<Entity, ObjectHandle>,
 
     pub gizmos: Gizmos,
+
+    pub camera: Option<CameraHandle>,
 }
 
 impl RenderState {
@@ -54,7 +57,6 @@ impl RenderState {
         Self {
             entities,
             renderer,
-            cameras: HashMap::new(),
             target,
             target_size: UVec2::ZERO,
             objects: HashMap::new(),
@@ -64,6 +66,7 @@ impl RenderState {
             ambient_lights: HashMap::new(),
             directional_lights: HashMap::new(),
             point_lights: HashMap::new(),
+            camera: None,
         }
     }
 
@@ -72,22 +75,18 @@ impl RenderState {
         self.renderer.render();
     }
 
-    pub fn sync(&mut self, world: &World) {
+    pub fn sync(&mut self, world: &World, camera: Option<&CameraState>) {
         let _span = trace_span!("RenderState::sync").entered();
 
-        self.cameras.clear();
-
-        for (entity, transform, cam, worldspace) in world
-            .query::<(Entity, &Transform, &CameraComp, &WorldSpace)>()
-            .iter()
-        {
+        self.camera = None;
+        if let Some(cam) = camera {
             let scene = self
                 .worldspaces
-                .entry(*worldspace)
+                .entry(cam.worldspace)
                 .or_insert_with(|| self.entities.create_scene());
 
             let mut camera = Camera {
-                transform: *transform,
+                transform: cam.transform,
                 projection: Projection::default(),
                 target: self.target,
                 scene: scene.clone(),
@@ -97,7 +96,7 @@ impl RenderState {
 
             let handle = self.entities.create_camera(camera.clone());
 
-            self.cameras.insert(entity, handle);
+            self.camera = Some(handle);
             self.gizmos.update_camera(camera);
         }
 
