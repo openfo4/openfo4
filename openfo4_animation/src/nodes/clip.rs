@@ -13,6 +13,8 @@ pub struct Clip {
     pub looping: bool,
     pub speed: ValueExpression,
     pub time: Duration,
+    pub crop_start: Duration,
+    pub crop_end: Duration,
 }
 
 impl GraphNode for Clip {
@@ -34,7 +36,7 @@ impl GraphNode for Clip {
         let speed = self.speed.eval(ctx.variables()).to_f32().unwrap();
         let delta = ctx.delta().mul_f32(speed);
 
-        let mut anim_duration = anim.duration;
+        let mut anim_duration = anim.duration.saturating_sub(self.crop_end);
         if anim
             .flags
             .contains(AnimationClipFlags::TRIM_LAST_FRAME_IF_LOOPING)
@@ -48,11 +50,13 @@ impl GraphNode for Clip {
         if self.looping {
             self.time = (self.time + delta)
                 .checked_rem(anim_duration)
-                .unwrap_or_default()
+                .unwrap_or_default();
         } else {
             // Clamp at the maximum time.
-            self.time = Duration::min(self.time + delta, anim_duration)
+            self.time = Duration::min(self.time + delta, anim_duration);
         }
+
+        self.time = Duration::max(self.time, self.crop_start);
 
         let end_time = self.time;
 
