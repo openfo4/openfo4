@@ -34,7 +34,7 @@ use parking_lot::Mutex;
 use crate::TaskPoolSet;
 use crate::assets::init_asset_loader;
 use crate::cell::CellId;
-use crate::components::{Camera, NiTransform, Player, WorldSpace};
+use crate::components::{Camera, NiTransform, Player, PlayerPerspective, WorldSpace};
 use crate::config::Config;
 use crate::interval::Interval;
 use crate::loader::FileLoader;
@@ -404,6 +404,7 @@ impl GameState {
                     worldspace,
                     transform,
                     DropGuard::new((), |()| panic!()),
+                    PlayerPerspective::First,
                 ),
             )
             .unwrap();

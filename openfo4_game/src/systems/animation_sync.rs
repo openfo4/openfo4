@@ -42,7 +42,15 @@ pub fn update_animation_parameters(world: &mut World) {
             *var = Value::F32(params.speed);
         }
 
+        if let Some(var) = driver.get_variable_mut("FirstPersonSpeedSmoothed") {
+            *var = Value::F32(params.speed);
+        }
+
         if let Some(var) = driver.get_variable_mut("Direction") {
+            *var = Value::F32(params.direction);
+        }
+
+        if let Some(var) = driver.get_variable_mut("DirectionSmoothed") {
             *var = Value::F32(params.direction);
         }
 

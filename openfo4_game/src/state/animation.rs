@@ -18,6 +18,7 @@ use openfo4_tasks::TaskPool;
 use openfo4_tracing::trace_span;
 
 use crate::assets::animation::AnimationSet;
+use crate::components::PlayerPerspective;
 use crate::state::UPS;
 use crate::state::actor::behavior::{ActorBehaviorData, ActorBehaviorDescriptor};
 use crate::state::anim_starter::ActiveBehaviorGraphs;
@@ -29,16 +30,23 @@ pub fn update_actor_animation_graphs(world: &mut World, loader: &AssetLoader, po
 
     let mut buffer = CommandBuffer::new();
 
-    for (entity, graphs, keywords, inventory, active_graph) in world.query_mut::<(
+    for (entity, graphs, keywords, inventory, active_graph, perspective) in world.query_mut::<(
         Entity,
         &ActorAnimationGraphData,
         &ObjectKeywords,
         &Inventory,
         Option<&ActiveAnimationGraph>,
+        Option<&PlayerPerspective>,
     )>() {
         let mut active_index = None;
         let mut max_actor_keywords = 0;
         let mut max_target_keywords = 0;
+
+        let perspective = match perspective.as_deref() {
+            Some(PlayerPerspective::First) => SubgraphPerspective::First,
+            Some(PlayerPerspective::Third) => SubgraphPerspective::Third,
+            None => SubgraphPerspective::Third,
+        };
 
         let is_weapon_drawn = inventory.items().any(|(_, item)| match &item.data {
             ItemData::Weapon(weapon) => weapon.drawn,
@@ -72,6 +80,7 @@ pub fn update_actor_animation_graphs(world: &mut World, loader: &AssetLoader, po
                     .all(|kw| keywords.contains(*kw))
                 && active.target_keywords == weapon_keywords
                 && active.role == expected_role
+                && active.perspective == perspective
             {
                 continue;
             }
@@ -82,7 +91,7 @@ pub fn update_actor_animation_graphs(world: &mut World, loader: &AssetLoader, po
                 continue;
             }
 
-            if !matches!(graph.flags.perspective, SubgraphPerspective::Third) {
+            if graph.flags.perspective != perspective {
                 continue;
             }
 
@@ -151,6 +160,7 @@ pub fn update_actor_animation_graphs(world: &mut World, loader: &AssetLoader, po
                     actor_keywords: keywords.iter().collect(),
                     target_keywords: weapon_keywords.clone(),
                     role: expected_role,
+                    perspective,
                 },
             );
             continue;
@@ -164,6 +174,7 @@ pub fn update_actor_animation_graphs(world: &mut World, loader: &AssetLoader, po
                     actor_keywords: keywords.iter().collect(),
                     target_keywords: weapon_keywords.clone(),
                     role: expected_role,
+                    perspective,
                 },
                 AnimationDriver::new(Arc::new(behavior.graph)),
                 behavior.clips,
@@ -181,6 +192,7 @@ struct ActiveAnimationGraph {
     actor_keywords: HashSet<RecordId>,
     target_keywords: HashSet<RecordId>,
     role: SubgraphRole,
+    perspective: SubgraphPerspective,
 }
 
 define_slab_key! {
