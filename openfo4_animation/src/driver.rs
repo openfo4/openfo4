@@ -6,6 +6,7 @@ use openfo4_tracing::trace_span;
 use slab::Slab;
 
 use crate::events::EventSet;
+use crate::nodes::clip::ClipPlayMode;
 use crate::nodes::{Context, GraphNode, Modifier, Node, NodeEvent, NodeInner, Property};
 use crate::skeleton::Skeleton;
 use crate::variables::VariableSet;
@@ -223,7 +224,7 @@ impl AnimationDriver {
                         path: &clip.path,
                         weight,
                         time: clip.time,
-                        looping: clip.looping,
+                        looping: matches!(clip.mode, ClipPlayMode::Looping),
                     })
                 }
                 _ => None,
