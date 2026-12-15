@@ -10,7 +10,6 @@ openfo4_core = { version = "0.1.0", path = "../openfo4_core" }
 openfo4_common = { version = "0.1.0", path = "../openfo4_common" }
 openfo4_tracing = { version = "0.1.0", path = "../openfo4_tracing" }
 
-petgraph = "0.8.1"
 hecs = { workspace = true }
 slab = "0.4.9"
 glam = { workspace = true, features = ["bytemuck"] }
