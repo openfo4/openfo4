@@ -1,12 +1,13 @@
 use std::collections::HashMap;
+use std::fmt::Display;
 use std::time::Duration;
 
 use openfo4_animation::AnimationProvider;
 use openfo4_animation::animation::{AnimationClip, AnimationClipFlags, Annotation, BlendMode};
 use openfo4_asset::{Asset, AssetLoader, Handle};
 use openfo4_common::components::Transform;
-use openfo4_core::path::DataPathBuf;
-use openfo4_hkx::animation::BlendHint;
+use openfo4_core::path::{DataPath, DataPathBuf};
+use openfo4_hkx::animation::{BlendHint, CompressedAnimation};
 use openfo4_hkx::{HkObject, HkxFile};
 use tracing::instrument;
 
@@ -44,34 +45,10 @@ impl Asset for FileAnimationClip {
         for object in file.iter() {
             match object {
                 HkObject::SplineCompressedAnimation(anim) => {
-                    let keyframes = anim.decompress();
-
-                    clip.duration = Duration::from_secs_f32(anim.animation.duration);
-                    clip.num_bones = anim.animation.num_of_transform_tracks;
-                    clip.num_frames = anim.num_frames;
-                    clip.keyframes = keyframes
-                        .into_iter()
-                        .map(|t| Transform {
-                            translation: t.translation,
-                            rotation: t.rotation,
-                            scale: t.scale,
-                        })
-                        .collect();
-
-                    for track in &*anim.animation.annotation_tracks {
-                        for annotation in &*track.annotations {
-                            let (event, payload) = annotation
-                                .text
-                                .split_once(".")
-                                .unwrap_or((&annotation.text, ""));
-
-                            clip.annotations.push(Annotation {
-                                time: Duration::from_secs_f32(annotation.time),
-                                event: event.to_owned(),
-                                payload: payload.to_owned(),
-                            });
-                        }
-                    }
+                    read_anim(&mut clip, anim, key);
+                }
+                HkObject::LosslessCompressedAnimation(anim) => {
+                    read_anim(&mut clip, anim, key);
                 }
                 HkObject::AnimationBinding(binding) => {
                     for (index, bone) in binding.transform_track_to_bone_indices.iter().enumerate()
@@ -99,5 +76,44 @@ pub struct AnimationSet(pub HashMap<String, Handle<FileAnimationClip>>);
 impl AnimationProvider for AnimationSet {
     fn get(&self, name: &str) -> Option<&AnimationClip> {
         self.0.get(name).map(|v| &v.0)
+    }
+}
+
+fn read_anim<T>(clip: &mut AnimationClip, anim: &T, path: &DataPath)
+where
+    T: CompressedAnimation,
+    T::Error: Display,
+{
+    let Ok(keyframes) = anim.decompress().inspect_err(|err| {
+        tracing::error!("compressed animation in {path} is invalid: {err}");
+    }) else {
+        return;
+    };
+
+    clip.duration = Duration::from_secs_f32(anim.animation().duration);
+    clip.num_bones = anim.animation().num_of_transform_tracks;
+    clip.num_frames = anim.num_frames();
+    clip.keyframes = keyframes
+        .into_iter()
+        .map(|t| Transform {
+            translation: t.translation,
+            rotation: t.rotation,
+            scale: t.scale,
+        })
+        .collect();
+
+    for track in &*anim.animation().annotation_tracks {
+        for annotation in &*track.annotations {
+            let (event, payload) = annotation
+                .text
+                .split_once(".")
+                .unwrap_or((&annotation.text, ""));
+
+            clip.annotations.push(Annotation {
+                time: Duration::from_secs_f32(annotation.time),
+                event: event.to_owned(),
+                payload: payload.to_owned(),
+            });
+        }
     }
 }

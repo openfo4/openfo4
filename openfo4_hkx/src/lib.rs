@@ -53,6 +53,7 @@ use skeleton::{
 };
 use thiserror::Error;
 
+use crate::animation::LosslessCompressedAnimation;
 use crate::behavior::{
     BSBoneSwitchGenerator, BSBoneSwitchGeneratorData, BSPassByTargetTriggerModifier,
     BSRandomAlarmModifier, BSRootTwistModifier, BSTweenerModifier, DampingModifier,
@@ -734,6 +735,7 @@ enum ClassSignature {
     DampingModifier,
     JigglerGroup,
     JigglerModifier,
+    LosslessCompressedAnimation,
 }
 
 impl ClassSignature {
@@ -851,6 +853,7 @@ impl ClassSignature {
             (DampingModifier::ID, _) => Ok(Self::DampingModifier),
             (JigglerModifier::ID, _) => Ok(Self::JigglerModifier),
             (JigglerGroup::ID, _) => Ok(Self::JigglerGroup),
+            (LosslessCompressedAnimation::ID, _) => Ok(Self::LosslessCompressedAnimation),
             _ => Err(Error {
                 kind: ErrorKind::UnknownClassName(
                     sig,
@@ -979,6 +982,7 @@ pub enum HkObject {
     DampingModifier(DampingModifier),
     JigglerGroup(JigglerGroup),
     JigglerModifier(JigglerModifier),
+    LosslessCompressedAnimation(LosslessCompressedAnimation),
     Ignored,
 }
 
@@ -1271,6 +1275,9 @@ impl Decode for HkObject {
             ClassSignature::JigglerGroup => JigglerGroup::decode(reader).map(Self::JigglerGroup),
             ClassSignature::JigglerModifier => {
                 JigglerModifier::decode(reader).map(Self::JigglerModifier)
+            }
+            ClassSignature::LosslessCompressedAnimation => {
+                LosslessCompressedAnimation::decode(reader).map(Self::LosslessCompressedAnimation)
             }
         }
     }
