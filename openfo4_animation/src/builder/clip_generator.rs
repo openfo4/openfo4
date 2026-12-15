@@ -69,6 +69,9 @@ impl BuildNode for ClipGenerator {
 
         let animation_name = self.animation_name.replace("\\", "/");
 
+        let crop_start = Duration::from_secs_f32(self.crop_start_amount_local_time);
+        let crop_end = Duration::from_secs_f32(self.crop_end_amount_local_time);
+
         Ok(Some(Node {
             name: format!("{} {}", self.parent.node.name, animation_name),
             inner: NodeInner::Clip(Clip {
@@ -77,6 +80,8 @@ impl BuildNode for ClipGenerator {
                 looping: matches!(self.mode, PlaybackMode::Looping),
                 speed,
                 time: Duration::ZERO,
+                crop_start,
+                crop_end,
             }),
         }))
     }
