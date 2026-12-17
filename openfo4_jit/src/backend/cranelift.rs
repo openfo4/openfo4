@@ -28,7 +28,7 @@ use crate::backend::{Backend, FunctionDefinitionDesc, SourceLocMap, TextWithSrcL
 use crate::func::HostFunc;
 use crate::{
     BlockProps, CompilerConfig, FloatCompareOp, FuncId, Instruction, IntCompareOp, Signature,
-    SourceLoc, Type,
+    SourceLoc, Type, ValueSlicePool,
 };
 
 pub struct CraneliftModule {
@@ -125,6 +125,7 @@ impl Backend for CraneliftModule {
             num_variables: definition.num_variables,
             srcloc: definition.srcloc,
             blocks: definition.blocks,
+            values: definition.values,
         }));
     }
 
@@ -467,8 +468,10 @@ impl Backend for CraneliftModule {
                                 values[op.dst.0] = Some(res);
                                 added_inst_count += 1;
                             }
-                            Instruction::CallIndirect(signature, callee, params, returns) => {
-                                let args = params
+                            Instruction::CallIndirect(signature, callee, args, returns) => {
+                                let args = func_def
+                                    .values
+                                    .get(*args)
                                     .iter()
                                     .map(|v| values[v.0].unwrap())
                                     .collect::<Vec<_>>();
@@ -485,14 +488,17 @@ impl Backend for CraneliftModule {
                                 added_inst_count += 1;
 
                                 let return_values = builder.inst_results(inst);
+                                let returns = func_def.values.get(*returns);
                                 debug_assert_eq!(returns.len(), return_values.len());
 
                                 for (lhs, rhs) in returns.iter().zip(return_values) {
                                     values[lhs.0] = Some(*rhs);
                                 }
                             }
-                            Instruction::Call(func_id, params, returns) => {
-                                let args = params
+                            Instruction::Call(func_id, args, returns) => {
+                                let args = func_def
+                                    .values
+                                    .get(*args)
                                     .iter()
                                     .map(|v| values[v.0].unwrap())
                                     .collect::<Vec<_>>();
@@ -557,6 +563,7 @@ impl Backend for CraneliftModule {
 
                                 added_inst_count += 1;
 
+                                let returns = func_def.values.get(*returns);
                                 debug_assert_eq!(returns.len(), return_values.len());
 
                                 for (lhs, rhs) in returns.iter().zip(return_values) {
@@ -564,7 +571,9 @@ impl Backend for CraneliftModule {
                                 }
                             }
                             Instruction::Return(rvals) => {
-                                let rvals = rvals
+                                let rvals = func_def
+                                    .values
+                                    .get(*rvals)
                                     .into_iter()
                                     .map(|v| values[v.0].unwrap())
                                     .collect::<Vec<_>>();
@@ -575,7 +584,9 @@ impl Backend for CraneliftModule {
                             Instruction::Jump(block, block_args) => {
                                 let block = blocks[block.0].unwrap();
 
-                                let args = block_args
+                                let args = func_def
+                                    .values
+                                    .get(*block_args)
                                     .iter()
                                     .map(|v| BlockArg::Value(values[v.0].unwrap()))
                                     .collect::<Vec<_>>();
@@ -594,11 +605,15 @@ impl Backend for CraneliftModule {
                                 let then_block = blocks[true_block.0].unwrap();
                                 let else_block = blocks[false_block.0].unwrap();
 
-                                let then_block_args = true_block_args
+                                let then_block_args = func_def
+                                    .values
+                                    .get(*true_block_args)
                                     .iter()
                                     .map(|v| BlockArg::Value(values[v.0].unwrap()))
                                     .collect::<Vec<_>>();
-                                let else_block_args = false_block_args
+                                let else_block_args = func_def
+                                    .values
+                                    .get(*false_block_args)
                                     .iter()
                                     .map(|v| BlockArg::Value(values[v.0].unwrap()))
                                     .collect::<Vec<_>>();
@@ -1021,6 +1036,7 @@ struct GuestFunctionDefinition {
     num_variables: usize,
     srcloc: SourceLocMap,
     blocks: Vec<BlockProps>,
+    values: ValueSlicePool,
 }
 
 #[derive(Clone)]
