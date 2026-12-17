@@ -2,7 +2,10 @@ use std::range::Range;
 
 use crate::backend::interpreter::Interpreter;
 use crate::func::HostFunc;
-use crate::{BackendKind, BlockProps, CompilerConfig, FuncId, Instruction, Signature, SourceLoc};
+use crate::{
+    BackendKind, BlockProps, CompilerConfig, FuncId, Instruction, Signature, SourceLoc,
+    ValueSlicePool,
+};
 
 #[cfg(feature = "cranelift")]
 pub mod cranelift;
@@ -74,6 +77,7 @@ pub struct FunctionDefinitionDesc {
     pub num_variables: usize,
     pub srcloc: SourceLocMap,
     pub blocks: Vec<BlockProps>,
+    pub values: ValueSlicePool,
 }
 
 #[derive(Clone, Debug, Default)]

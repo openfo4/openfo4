@@ -85,11 +85,14 @@ pub fn perform_checked_call(
         let object = translator.load(object);
 
         let fn_ptr = load_function_addr(translator, callee, object);
-        translator.builder.call_indirect(signature, fn_ptr, &args)
+        translator
+            .builder
+            .call_indirect(signature, fn_ptr, &args)
+            .to_vec()
     } else {
         let func_id = *translator.data.functions.get(&callee.id).unwrap();
 
-        translator.builder.call(func_id, &args)
+        translator.builder.call(func_id, &args).to_vec()
     };
 
     // The callee will leave the stack len at the same value as when we called it.

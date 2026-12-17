@@ -10,7 +10,7 @@ use slab::Slab;
 
 use crate::backend::{Backend, FunctionDefinitionDesc};
 use crate::func::HostFunc;
-use crate::{CompilerConfig, FuncId, Instruction, Signature, Type, Value, Word};
+use crate::{CompilerConfig, FuncId, Instruction, Signature, Type, Value, ValueSlicePool, Word};
 
 pub struct Interpreter {
     functions: Slab<FuncState>,
@@ -72,6 +72,7 @@ impl Backend for Interpreter {
                 host: None,
                 signature: state.signature.clone(),
                 num_values: definition.num_values,
+                values: definition.values,
             }),
         );
     }
@@ -90,6 +91,7 @@ impl Backend for Interpreter {
                 host: Some(func),
                 signature: state.signature.clone(),
                 num_values: 0,
+                values: ValueSlicePool::default(),
             }),
         );
     }
@@ -355,8 +357,8 @@ impl CompiledFunc {
                 frame.variables.insert(var.0, *value);
             }
             // Control Flow
-            Instruction::Return(values) => {
-                let values = values.to_vec();
+            Instruction::Return(rvals) => {
+                let values = frame.data.values.get(*rvals).to_vec();
 
                 let frame = ctx.frames.pop().unwrap();
 
@@ -391,6 +393,8 @@ impl CompiledFunc {
                 return;
             }
             Instruction::Jump(block, args) => {
+                let args = frame.data.values.get(*args);
+
                 let block = &frame.data.blocks[block.0];
                 for (src, dst) in args.iter().zip(&block.values) {
                     frame.values.copy(*src, *dst);
@@ -413,6 +417,8 @@ impl CompiledFunc {
                     (false_block, false_block_args)
                 };
 
+                let args = frame.data.values.get(*args);
+
                 let block = &frame.data.blocks[block.0];
                 for (src, dst) in args.iter().zip(&block.values) {
                     frame.values.copy(*src, *dst);
@@ -422,15 +428,17 @@ impl CompiledFunc {
                 return;
             }
             Instruction::Call(callee, args, returns) => {
-                let args = args.to_vec();
-                let returns = returns.to_vec();
+                let args = frame.data.values.get(*args).to_vec();
+                let returns = frame.data.values.get(*returns).to_vec();
+
                 let index = callee.0;
                 self.call_and_enter(ctx, index, &args, &returns);
                 return;
             }
             Instruction::CallIndirect(_, callee, args, returns) => {
-                let args = args.to_vec();
-                let returns = returns.to_vec();
+                let args = frame.data.values.get(*args).to_vec();
+                let returns = frame.data.values.get(*returns).to_vec();
+
                 let index: isize = frame.values.get(*callee);
                 self.call_and_enter(ctx, index.cast_unsigned(), &args, &returns);
                 return;
@@ -615,6 +623,7 @@ struct FuncData {
     host: Option<HostFunc>,
     signature: Signature,
     num_values: usize,
+    values: ValueSlicePool,
 }
 
 #[derive(Clone, Debug)]
