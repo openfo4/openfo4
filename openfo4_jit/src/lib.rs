@@ -6,6 +6,7 @@ use std::fmt::{self, Debug, Formatter};
 use std::ptr;
 
 use openfo4_common::collections::vec_map::{Index, VecMap};
+use openfo4_tracing::trace_span;
 
 use crate::backend::{Backend, BackendEnum, FunctionDefinitionDesc, TextWithSrcLocs};
 
@@ -76,21 +77,23 @@ impl Compiler {
             id,
             compiler: self,
             instructions: Vec::new(),
-            next_value: 0,
             next_variable: 0,
             current_block_full: false,
             current_block: None,
             blocks_filled: Vec::new(),
             current_srcloc: None,
             srclocs: SourceLocMap::default(),
-            value_types: Vec::new(),
             variable_types: Vec::new(),
             blocks: Vec::new(),
+            value_slices: ValueSlicePool::default(),
+            values: ValueAllocator::default(),
         }
     }
 
     /// Compiles a function and all its dependencies.
     pub fn compile_function(&mut self, id: FuncId) -> CompiledFunction {
+        let _span = trace_span!("Compiler::compile_function").entered();
+
         let func = self.functions.get(id).unwrap();
 
         CompiledFunction {
@@ -236,16 +239,17 @@ pub struct FunctionBuilder<'a> {
     id: FuncId,
     compiler: &'a mut Compiler,
     instructions: Vec<Instruction>,
-    next_value: usize,
     next_variable: usize,
     current_block_full: bool,
     current_block: Option<Block>,
     current_srcloc: Option<(SourceLoc, usize)>,
     srclocs: SourceLocMap,
-    value_types: Vec<Type>,
     variable_types: Vec<Type>,
     blocks: Vec<BlockProps>,
     blocks_filled: Vec<bool>,
+    values: ValueAllocator,
+    /// Values that are referenced by [`Instruction`]s of this function.
+    value_slices: ValueSlicePool,
 }
 
 impl<'a> FunctionBuilder<'a> {
@@ -256,17 +260,11 @@ impl<'a> FunctionBuilder<'a> {
     }
 
     fn produce_value_maybe_full(&mut self, ty: Type) -> Value {
-        let id = self.next_value;
-        self.next_value += 1;
-
-        self.value_types.push(ty);
-        debug_assert_eq!(self.value_types.len(), self.next_value);
-
-        Value(id)
+        self.values.alloc(ty)
     }
 
     fn value_type(&self, value: Value) -> Type {
-        self.value_types[value.0]
+        self.values.ty(value)
     }
 
     #[track_caller]
@@ -274,7 +272,7 @@ impl<'a> FunctionBuilder<'a> {
     where
         F: FnOnce(Unop) -> Instruction,
     {
-        debug_assert!(src.0 < self.next_value);
+        debug_assert!(self.values.exists(src));
         debug_assert!(!self.current_block_full);
         self.assert_block_not_filled();
 
@@ -290,8 +288,8 @@ impl<'a> FunctionBuilder<'a> {
     where
         F: FnOnce(Binop) -> Instruction,
     {
-        debug_assert!(lhs.0 < self.next_value);
-        debug_assert!(rhs.0 < self.next_value);
+        debug_assert!(self.values.exists(lhs));
+        debug_assert!(self.values.exists(rhs));
         debug_assert!(!self.current_block_full);
 
         debug_assert_eq!(self.value_type(lhs), self.value_type(rhs));
@@ -306,7 +304,7 @@ impl<'a> FunctionBuilder<'a> {
     where
         F: FnOnce(Binop) -> Instruction,
     {
-        debug_assert!(lhs.0 < self.next_value);
+        debug_assert!(self.values.exists(lhs));
         debug_assert!(!self.current_block_full);
 
         let ty = self.value_type(lhs);
@@ -328,7 +326,7 @@ impl<'a> FunctionBuilder<'a> {
             // FIXME: Don't clone.
             .clone()
             .iter()
-            .map(|ty| self.produce_value_maybe_full(*ty))
+            .map(|ty| self.values.alloc(*ty))
             .collect::<Vec<_>>();
 
         let id = Block(self.blocks.len());
@@ -807,8 +805,12 @@ impl<'a> FunctionBuilder<'a> {
         self.unop(value, Instruction::Ceil)
     }
 
+    /// Direct function call.
+    ///
+    /// The the given `func` with the given `args` passed as parameters. Returns the list of values
+    /// returned by the called function.
     #[track_caller]
-    pub fn call(&mut self, func: FuncId, args: &[Value]) -> Vec<Value> {
+    pub fn call(&mut self, func: FuncId, args: &[Value]) -> &[Value] {
         self.assert_block_not_filled();
 
         let Some(state) = self.compiler.functions.get(func) else {
@@ -817,18 +819,18 @@ impl<'a> FunctionBuilder<'a> {
 
         debug_assert_eq!(state.signature.params.len(), args.len());
 
-        let returns: Vec<_> = state
+        let returns = state
             .signature
             .returns
-            // FIXME: Don't clone.
-            .clone()
             .iter()
-            .map(|ty| self.produce_value(*ty))
-            .collect();
+            .map(|ty| self.values.alloc(*ty));
+
+        let args = self.value_slices.insert(args);
+        let returns = self.value_slices.insert(returns);
 
         self.instructions
-            .push(Instruction::Call(func, args.to_vec(), returns.clone()));
-        returns
+            .push(Instruction::Call(func, args, returns.clone()));
+        self.value_slices.get(returns)
     }
 
     /// Indirect function call.
@@ -838,30 +840,30 @@ impl<'a> FunctionBuilder<'a> {
         signature: Signature,
         callee: Value,
         args: &[Value],
-    ) -> Vec<Value> {
+    ) -> &[Value] {
         self.assert_block_not_filled();
         debug_assert_eq!(signature.params.len(), args.len());
 
-        let returns: Vec<_> = signature
-            .returns
-            .iter()
-            .map(|ty| self.produce_value(*ty))
-            .collect();
+        let returns = signature.returns.iter().map(|ty| self.values.alloc(*ty));
 
-        self.instructions.push(Instruction::CallIndirect(
-            signature,
-            callee,
-            args.to_vec(),
-            returns.clone(),
-        ));
-        returns
+        let args = self.value_slices.insert(args);
+        let returns = self.value_slices.insert(returns);
+
+        self.instructions
+            .push(Instruction::CallIndirect(signature, callee, args, returns));
+        self.value_slices.get(returns)
     }
 
+    /// Returns from the current function with the given [`Value`]s as return values.
+    ///
+    /// This instruction will fill the current block.
     #[track_caller]
     pub fn return_(&mut self, rvals: &[Value]) {
         self.assert_block_not_filled();
 
-        self.instructions.push(Instruction::Return(rvals.to_vec()));
+        let rvals = self.value_slices.insert(rvals);
+
+        self.instructions.push(Instruction::Return(rvals));
         self.current_block_full = true;
         self.blocks_filled[self.current_block.unwrap().0] = true;
     }
@@ -874,8 +876,9 @@ impl<'a> FunctionBuilder<'a> {
         debug_assert!(block.0 < self.blocks.len());
         self.assert_block_not_filled();
 
-        self.instructions
-            .push(Instruction::Jump(block, block_args.to_vec()));
+        let block_args = self.value_slices.insert(block_args);
+
+        self.instructions.push(Instruction::Jump(block, block_args));
         self.current_block_full = true;
         self.blocks_filled[self.current_block.unwrap().0] = true;
     }
@@ -902,12 +905,15 @@ impl<'a> FunctionBuilder<'a> {
             false_block_args.len()
         );
 
+        let true_block_args = self.value_slices.insert(true_block_args);
+        let false_block_args = self.value_slices.insert(false_block_args);
+
         self.instructions.push(Instruction::Brif {
             condition,
             true_block,
-            true_block_args: true_block_args.to_vec(),
+            true_block_args,
             false_block,
-            false_block_args: false_block_args.to_vec(),
+            false_block_args,
         });
         self.current_block_full = true;
         self.blocks_filled[self.current_block.unwrap().0] = true;
@@ -1322,10 +1328,11 @@ impl<'a> FunctionBuilder<'a> {
             self.id,
             FunctionDefinitionDesc {
                 instructions: self.instructions,
-                num_values: self.next_value,
+                num_values: self.values.len(),
                 num_variables: self.next_variable,
                 srcloc: self.srclocs,
                 blocks: self.blocks,
+                values: self.value_slices,
             },
         );
     }
@@ -1392,16 +1399,16 @@ enum Instruction {
     FDiv(Binop),
     FMin(Binop),
     FMax(Binop),
-    Call(FuncId, Vec<Value>, Vec<Value>),
-    CallIndirect(Signature, Value, Vec<Value>, Vec<Value>),
-    Return(Vec<Value>),
-    Jump(Block, Vec<Value>),
+    Call(FuncId, ValueSliceIndex, ValueSliceIndex),
+    CallIndirect(Signature, Value, ValueSliceIndex, ValueSliceIndex),
+    Return(ValueSliceIndex),
+    Jump(Block, ValueSliceIndex),
     Brif {
         condition: Value,
         true_block: Block,
-        true_block_args: Vec<Value>,
+        true_block_args: ValueSliceIndex,
         false_block: Block,
-        false_block_args: Vec<Value>,
+        false_block_args: ValueSliceIndex,
     },
     ICmp {
         lhs: Value,
@@ -1910,5 +1917,61 @@ impl<T> IntoPointer for *const T {
 impl<T> IntoPointer for *mut T {
     fn into_raw(self) -> *mut () {
         self.cast()
+    }
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+struct ValueSliceIndex {
+    offset: usize,
+    count: usize,
+}
+
+#[derive(Clone, Debug, Default)]
+struct ValueSlicePool(Vec<Value>);
+
+impl ValueSlicePool {
+    fn get(&self, index: ValueSliceIndex) -> &[Value] {
+        &self.0[index.offset..index.offset + index.count]
+    }
+
+    fn insert<I, T>(&mut self, values: T) -> ValueSliceIndex
+    where
+        T: IntoIterator<IntoIter = I>,
+        I: ExactSizeIterator,
+        Vec<Value>: Extend<I::Item>,
+    {
+        let values = values.into_iter();
+
+        let offset = self.0.len();
+        let count = values.len();
+        self.0.extend(values);
+        ValueSliceIndex { offset, count }
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+struct ValueAllocator {
+    types: Vec<Type>,
+}
+
+impl ValueAllocator {
+    /// Allocates a new value with the given [`Type`].
+    fn alloc(&mut self, ty: Type) -> Value {
+        let value = Value(self.types.len());
+        self.types.push(ty);
+        value
+    }
+
+    fn exists(&self, value: Value) -> bool {
+        value.0 < self.types.len()
+    }
+
+    /// Returns the type of the [`Value`].
+    fn ty(&self, value: Value) -> Type {
+        self.types[value.0]
+    }
+
+    fn len(&self) -> usize {
+        self.types.len()
     }
 }
