@@ -39,6 +39,7 @@ use crate::state::level::partial::{PartialEntityFlagCounts, PartialEntityFlags};
 use crate::state::level::record::SpawnEntity;
 use crate::state::level::streaming::StreamingManager;
 use crate::state::terrain::TerrainManager;
+use crate::systems::ai::{EnableAiMarker, PackageStack};
 use crate::systems::global::GlobalProperties;
 use crate::systems::scripting::ScriptEntities;
 use crate::systems::scripting::loader::ScriptLoader;
@@ -137,7 +138,7 @@ impl Level {
                 Event::Spawn { id, entity, index } => {
                     let state = entities.entities.get_mut(id).unwrap();
 
-                    let (flags, event) = state.loading.remove(index).unwrap();
+                    let (_, event) = state.loading.remove(index).unwrap();
 
                     let root = *state.entity.get_or_insert_with(|| world.reserve_entity());
                     // FIXME: We need to keep some data here, like script modified
@@ -148,7 +149,6 @@ impl Level {
                         }
                     }
 
-                    state.flags += flags;
                     drop(entities);
 
                     entity.instantiate(
@@ -188,6 +188,17 @@ impl Level {
                         }
 
                         world.despawn_recursive(entity);
+                    }
+                }
+                Event::Downgrade {
+                    id,
+                    old_flags,
+                    new_flags,
+                } => {
+                    let state = entities.entities.get(id).unwrap();
+
+                    if let Some(entity) = state.entity {
+                        downgrade_entity(world, entity, old_flags, new_flags);
                     }
                 }
             }
@@ -324,6 +335,11 @@ enum Event {
     Despawn {
         id: TransientEntityId,
     },
+    Downgrade {
+        id: TransientEntityId,
+        old_flags: PartialEntityFlags,
+        new_flags: PartialEntityFlags,
+    },
 }
 
 #[derive(Clone, Debug, Default)]
@@ -443,4 +459,15 @@ fn save_object(world: &World, entity: Entity, db: &Arc<dyn SaveDriver>, id: Obje
         transform: Some(transform),
         base: base.record,
     });
+}
+
+fn downgrade_entity(
+    world: &mut World,
+    entity: Entity,
+    old: PartialEntityFlags,
+    new: PartialEntityFlags,
+) {
+    if old.ai && !new.ai {
+        world.remove::<(PackageStack, EnableAiMarker)>(entity).ok();
+    }
 }

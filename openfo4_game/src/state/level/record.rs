@@ -565,9 +565,10 @@ impl SpawnEntity {
             RecordData::Npc(_) | RecordData::LeveledActor(_) => {
                 let is_dead = record.local.flags.contains(RecordHeaderFlags::STARTS_DEAD);
 
-                let mut data = ActorData::load(ctx.esp_loader, ctx.script_loader, &base, is_dead)
-                    .await
-                    .unwrap();
+                let mut data =
+                    ActorData::load(ctx.esp_loader, ctx.script_loader, &base, is_dead, flags.ai)
+                        .await
+                        .unwrap();
 
                 if let Some(race_id) = data.race
                     && flags.actor
@@ -777,9 +778,15 @@ impl SpawnEntity {
             RecordData::Npc(_) | RecordData::LeveledActor(_) => {
                 let is_dead = record.local.flags.contains(RecordHeaderFlags::STARTS_DEAD);
 
-                let mut data = ActorData::load(ctx.esp_loader, ctx.script_loader, &record, is_dead)
-                    .await
-                    .unwrap();
+                let mut data = ActorData::load(
+                    ctx.esp_loader,
+                    ctx.script_loader,
+                    &record,
+                    is_dead,
+                    flags.ai,
+                )
+                .await
+                .unwrap();
 
                 if let Some(race_id) = data.race
                     && flags.actor
