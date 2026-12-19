@@ -860,9 +860,14 @@ async fn load_reference_alias(
     quest_data: &openfo4_esp::records::Quest,
     alias: &QuestReferenceAlias,
 ) -> Result<Option<EntityRef>, AliasLoadError> {
+    // We need to keep AI data so scene-defined AI packages don't
+    // get dropped.
+    let mut flags = PartialEntityFlags::NONE;
+    flags.ai = true;
+
     if let Some(form) = alias.forced_reference {
         let id = esp_loader.resolve_form(form, quest_id).unwrap();
-        let entity = loader.load(id, PartialEntityFlags::NONE).await.unwrap();
+        let entity = loader.load(id, flags).await.unwrap();
         return Ok(Some(entity));
     }
 
@@ -894,10 +899,7 @@ async fn load_reference_alias(
                 .unwrap();
 
             if entry_npc == npc_id {
-                let entity = loader
-                    .load(entry_ref, PartialEntityFlags::NONE)
-                    .await
-                    .unwrap();
+                let entity = loader.load(entry_ref, flags).await.unwrap();
                 return Ok(Some(entity));
             }
         }

@@ -11,6 +11,8 @@ pub struct PartialEntityFlags {
     pub scene: bool,
     pub script: bool,
     pub lod: LodLevel,
+    /// AI data and packages.
+    pub ai: bool,
 }
 
 impl PartialEntityFlags {
@@ -22,6 +24,7 @@ impl PartialEntityFlags {
         scene: false,
         script: false,
         lod: LodLevel::Normal,
+        ai: false,
     };
 
     pub const ALL: Self = Self {
@@ -32,6 +35,7 @@ impl PartialEntityFlags {
         scene: true,
         script: true,
         lod: LodLevel::Normal,
+        ai: true,
     };
 
     /// Returns `true` if `other` is a subset of `self`.
@@ -43,6 +47,7 @@ impl PartialEntityFlags {
         res &= self.scene == other.scene || !other.scene;
         res &= self.script == other.script || !other.script;
         res &= self.lod <= other.lod;
+        res &= self.ai == other.ai || !other.ai;
         res
     }
 }
@@ -69,6 +74,7 @@ pub(super) struct PartialEntityFlagCounts {
     pub script: usize,
     pub lod_normal: usize,
     pub lod_distant0: usize,
+    pub ai: usize,
 }
 
 impl PartialEntityFlagCounts {
@@ -88,7 +94,14 @@ impl PartialEntityFlagCounts {
                 // Does't matter
                 LodLevel::Normal
             },
+            ai: self.ai > 0,
         }
+    }
+
+    /// Returns the highest count of any flag.
+    pub fn max(&self) -> usize {
+        // Current every set of flags also includes the `base` flag.
+        self.base
     }
 }
 
@@ -99,9 +112,10 @@ impl AddAssign<PartialEntityFlags> for PartialEntityFlagCounts {
         self.physics += usize::from(flags.physics);
         self.actor += usize::from(flags.actor);
         self.scene += usize::from(flags.scene);
-        self.scene += usize::from(flags.script);
+        self.script += usize::from(flags.script);
         self.lod_normal += usize::from(flags.lod == LodLevel::Normal);
         self.lod_distant0 += usize::from(flags.lod == LodLevel::Distant0);
+        self.ai += usize::from(flags.ai);
     }
 }
 
@@ -121,9 +135,10 @@ impl SubAssign<PartialEntityFlags> for PartialEntityFlagCounts {
         self.physics -= usize::from(flags.physics);
         self.actor -= usize::from(flags.actor);
         self.scene -= usize::from(flags.scene);
-        self.scene -= usize::from(flags.script);
+        self.script -= usize::from(flags.script);
         self.lod_normal -= usize::from(flags.lod == LodLevel::Normal);
         self.lod_distant0 -= usize::from(flags.lod == LodLevel::Distant0);
+        self.ai -= usize::from(flags.ai);
     }
 }
 
