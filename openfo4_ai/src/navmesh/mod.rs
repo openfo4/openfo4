@@ -96,7 +96,7 @@ impl NavMesh {
 
         let aabb = AABB::from_points([
             &ray.origin.to_array(),
-            &(ray.direction * max_toi).to_array(),
+            &(ray.origin + ray.direction * max_toi).to_array(),
         ]);
 
         self.tree
