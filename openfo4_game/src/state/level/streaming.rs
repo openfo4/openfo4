@@ -482,6 +482,7 @@ impl CellActivityMode {
                 flags.scene = true;
                 flags.script = true;
                 flags.lod = LodLevel::Normal;
+                flags.ai = true;
             }
             Self::VisibleDistant => {
                 flags.graphics = true;

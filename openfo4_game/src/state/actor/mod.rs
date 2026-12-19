@@ -51,7 +51,8 @@ pub struct ActorData {
     dead: bool,
     speeds: Option<ActorMovementSpeeds>,
     pub keywords: HashSet<RecordId>,
-    packages: PackageStack,
+    /// The packages of the actor, or `None` if AI packages are not loaded.
+    packages: Option<PackageStack>,
 }
 
 impl ActorData {
@@ -60,6 +61,7 @@ impl ActorData {
         scripts: &ScriptLoader,
         npc: &GlobalRecord,
         dead: bool,
+        load_ai: bool,
     ) -> Result<Self, ()> {
         let mut props = resolve_actor_props(esp, npc).await;
 
@@ -186,7 +188,7 @@ impl ActorData {
             items: props.items,
             skin,
             speeds,
-            packages: props.packages,
+            packages: load_ai.then_some(props.packages),
         })
     }
 
@@ -247,15 +249,18 @@ impl ActorData {
                     MovementSpeed::default(),
                     MovementState::default(),
                     FacingDirection::default(),
-                    self.packages,
                 ),
             )
             .unwrap();
 
         if self.dead {
             world.insert_one(root, DeadActor).unwrap();
-        } else {
+        } else if self.packages.is_some() {
             world.insert_one(root, EnableAiMarker).unwrap();
+        }
+
+        if let Some(packages) = self.packages {
+            world.insert_one(root, packages).unwrap();
         }
 
         if let Some(speeds) = self.speeds {

@@ -341,11 +341,16 @@ fn discard_entity_ref(id: TransientEntityId, flags: PartialEntityFlags, lstate: 
 
     let prev_flags = state.flags.flags();
     state.flags -= flags;
+    debug_assert!(state.flags.max() <= state.ref_count);
     if state.flags.flags() == prev_flags {
         return;
     }
 
-    // TODO: "Downgrade" the entity by dropping some data.
+    lstate.events.push(Event::Downgrade {
+        id,
+        old_flags: prev_flags,
+        new_flags: state.flags.flags(),
+    });
 }
 
 #[derive(Clone, Debug)]
