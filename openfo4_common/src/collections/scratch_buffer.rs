@@ -1,11 +1,11 @@
-use std::alloc::{Layout, handle_alloc_error};
-use std::cell::Cell;
+use std::cell::{Cell, UnsafeCell};
 use std::iter::FusedIterator;
 use std::marker::PhantomData;
-use std::mem::needs_drop;
-use std::ptr::NonNull;
+use std::mem::{MaybeUninit, transmute};
 
-use super::IsZst;
+use allocator_api2::alloc::{Allocator, Global};
+use allocator_api2::boxed::Box;
+use allocator_api2::vec::Vec;
 
 /// A fixed size heap-allocated arena that returns references on insertion.
 // This type cannot be Sync insertion takes `&self` and is not thread safe.
@@ -14,48 +14,53 @@ use super::IsZst;
 // This type cannot implement Clone, since clone takes `&self`, but other references
 // may still exist at that time.
 #[derive(Debug)]
-pub struct ScratchBuffer<T> {
-    ptr: NonNull<T>,
+pub struct ScratchBuffer<T, A = Global>
+where
+    A: Allocator,
+{
+    buf: Box<[UnsafeCell<MaybeUninit<T>>], A>,
     len: Cell<usize>,
-    cap: usize,
-    // Explicit !Send/!Sync marker. This is already given because of previous fields
-    // but is here just in case the implementation changes and the auto-impls change.
-    _marker: PhantomData<*const ()>,
-    // We must be invariant over T.
-    // If we are covariant, it would be possible for ScratchBuffer<&mut T> to get
-    // coerced into ScratchBuffer<&'static mut T>.
-    _invariant: PhantomData<*mut T>,
+    /// Explicit !Sync marker.
+    ///
+    /// ```compile_fail
+    /// use openfo4_common::collections::scratch_buffer::ScratchBuffer;
+    ///
+    /// fn is_sync<T: Sync>() {}
+    ///
+    /// is_sync::<ScratchBuffer<()>>();
+    /// ```
+    _no_sync: PhantomData<*const ()>,
 }
 
-impl<T> ScratchBuffer<T>
+impl<T> ScratchBuffer<T> {
+    pub fn new(capacity: usize) -> Self {
+        Self::new_in(capacity, Global)
+    }
+}
+
+impl<T, A> ScratchBuffer<T, A>
 where
     T: Sized,
+    A: Allocator,
 {
-    pub fn new(capacity: usize) -> Self {
-        let (ptr, cap) = if T::IS_ZST {
-            // Any dangling, but well-aligned pointer is valid
-            // for ZSTs.
-            (NonNull::dangling(), usize::MAX)
-        } else {
-            let layout = array_layout::<T>(capacity);
-            let ptr = unsafe { std::alloc::alloc(layout) };
-            let ptr = NonNull::new(ptr).unwrap_or_else(|| handle_alloc_error(layout));
-            (ptr, capacity)
-        };
+    pub fn new_in(capacity: usize, alloc: A) -> Self {
+        let mut buf = Vec::with_capacity_in(capacity, alloc);
+        buf.resize_with(capacity, || UnsafeCell::new(MaybeUninit::uninit()));
+        let buf = buf.into_boxed_slice();
 
         Self {
-            ptr: ptr.cast::<T>(),
+            buf,
             len: Cell::new(0),
-            cap,
-            _marker: PhantomData,
-            _invariant: PhantomData,
+            _no_sync: PhantomData,
         }
     }
 
+    /// Returns the capacity of the buffer.
     pub fn capacity(&self) -> usize {
-        self.cap
+        self.buf.len()
     }
 
+    /// Returns the number of elements in the buffer.
     pub fn len(&self) -> usize {
         self.len.get()
     }
@@ -71,7 +76,7 @@ where
     // similar to how allocator functions behave.
     #[expect(clippy::mut_from_ref)]
     pub fn try_insert(&self, value: T) -> Result<&mut T, T> {
-        if self.len.get() == self.cap {
+        if self.len() == self.capacity() {
             Err(value)
         } else {
             Ok(unsafe { self.insert_unchecked(value) })
@@ -82,15 +87,21 @@ where
     // similar to how allocator functions behave.
     #[expect(clippy::mut_from_ref)]
     pub unsafe fn insert_unchecked(&self, value: T) -> &mut T {
-        debug_assert!(self.len.get() < self.cap);
+        debug_assert!(self.len() < self.capacity());
+
+        // SAFETY: The caller guarantees that `len` is in bounds.
+        let len = self.len();
+        let elem = unsafe { self.buf.get_unchecked(len) };
+        // SAFETY: Getting and returning a `&mut T` is safe because
+        // we increment the index for each insert operation, meaning
+        // each returned element will be from a different `UnsafeCell`.
+        let elem = unsafe { elem.as_mut_unchecked() };
 
         unsafe {
-            let mut ptr = self.ptr.add(self.len.get());
-            self.len.set(self.len.get() + 1);
-
-            ptr.write(value);
-            ptr.as_mut()
+            self.len.set(len.unchecked_add(1));
         }
+
+        elem.write(value)
     }
 
     /// Returns a slice to all elements in this `ScratchBuffer`.
@@ -100,39 +111,45 @@ where
     ///
     /// [`insert`]: Self::insert
     pub fn as_slice(&mut self) -> &[T] {
-        let ptr = self.ptr.as_ptr();
-        let len = *self.len.get_mut();
-        unsafe { core::slice::from_raw_parts(ptr, len) }
+        self.as_mut_slice()
     }
 
     /// Returns a mutable sliec to all elements in this `ScratchBuffer`.
     pub fn as_mut_slice(&mut self) -> &mut [T] {
-        let ptr = self.ptr.as_ptr();
-        let len = *self.len.get_mut();
-        unsafe { core::slice::from_raw_parts_mut(ptr, len) }
+        let len = self.len();
+        let buf = unsafe { self.buf.get_unchecked_mut(..len) };
+        unsafe { transmute::<&mut [UnsafeCell<MaybeUninit<T>>], &mut [T]>(buf) }
     }
 
+    /// Shortens the buffer to the given `new_len`, dropping all other elements.
+    ///
+    /// If `new_len` is greater than the current length, this function has no effect.
     pub fn truncate(&mut self, new_len: usize) {
         let len = self.len.get();
         if new_len > len {
             return;
         }
 
-        unsafe {
-            let s =
-                core::ptr::slice_from_raw_parts_mut(self.ptr.add(new_len).as_ptr(), len - new_len);
-            // Set the new len before dropping the values.
-            // Dropping invokes arbitrary code that may otherwise
-            // cause the slice to be half-initialized.
-            self.len.set(new_len);
-            core::ptr::drop_in_place(s);
+        // Set the new len before dropping the values.
+        // If `T`s drop implementation panics this may leak some values,
+        // but does not cause unsoundness.
+        self.len.set(new_len);
+
+        let init_slice = unsafe { self.buf.get_unchecked_mut(..len) };
+        for elem in init_slice {
+            // SAFETY: All elements up to `len` are initialized.
+            unsafe {
+                elem.get_mut().assume_init_drop();
+            }
         }
     }
 
+    /// Removes all elements.
     pub fn clear(&mut self) {
         self.truncate(0);
     }
 
+    /// Returns an iterator visiting all elements mutably.
     pub fn iter_mut(&mut self) -> IterMut<'_, T> {
         IterMut {
             inner: self.as_mut_slice().iter_mut(),
@@ -140,30 +157,26 @@ where
     }
 }
 
-impl<T> Drop for ScratchBuffer<T> {
+impl<T, A> Drop for ScratchBuffer<T, A>
+where
+    A: Allocator,
+{
     fn drop(&mut self) {
-        if needs_drop::<T>() {
-            let mut ptr = self.ptr;
-            let mut len = self.len.get();
-            while len != 0 {
-                unsafe {
-                    ptr.drop_in_place();
-                    ptr = ptr.add(1);
-                    len -= 1;
-                }
-            }
-        }
-
-        if !T::IS_ZST {
-            let layout = array_layout::<T>(self.cap);
-            unsafe {
-                std::alloc::dealloc(self.ptr.cast::<u8>().as_ptr(), layout);
-            }
-        }
+        self.clear();
     }
 }
 
-impl<T> FromIterator<T> for ScratchBuffer<T>
+// We have similar to an `Vec<Cell<T>>`, which is Send.
+// There are no restrictions on moving between threads, as
+// long as we cannot be shared between two threads.
+unsafe impl<T, A> Send for ScratchBuffer<T, A>
+where
+    T: Send,
+    A: Allocator + Send,
+{
+}
+
+impl<T> FromIterator<T> for ScratchBuffer<T, Global>
 where
     T: 'static,
 {
@@ -191,7 +204,10 @@ where
     }
 }
 
-impl<'a, T> IntoIterator for &'a mut ScratchBuffer<T> {
+impl<'a, T, A> IntoIterator for &'a mut ScratchBuffer<T, A>
+where
+    A: Allocator,
+{
     type Item = &'a mut T;
     type IntoIter = IterMut<'a, T>;
 
@@ -200,9 +216,12 @@ impl<'a, T> IntoIterator for &'a mut ScratchBuffer<T> {
     }
 }
 
-impl<T> IntoIterator for ScratchBuffer<T> {
+impl<T, A> IntoIterator for ScratchBuffer<T, A>
+where
+    A: Allocator,
+{
     type Item = T;
-    type IntoIter = IntoIter<T>;
+    type IntoIter = IntoIter<T, A>;
 
     fn into_iter(self) -> Self::IntoIter {
         let len = self.len.get();
@@ -222,6 +241,11 @@ impl<T> IntoIterator for ScratchBuffer<T> {
     }
 }
 
+/// An iterator visiting all elements of a [`ScratchBuffer`] mutably.
+///
+/// Returned by [`iter_mut`].
+///
+/// [`iter_mut`]: ScratchBuffer::iter_mut
 #[derive(Debug)]
 pub struct IterMut<'a, T> {
     inner: std::slice::IterMut<'a, T>,
@@ -245,14 +269,27 @@ impl<'a, T> ExactSizeIterator for IterMut<'a, T> {
     }
 }
 
+impl<'a, T> FusedIterator for IterMut<'a, T> {}
+
+/// An iterator over the elements of a [`ScratchBuffer`].
+///
+/// Returned by [`into_iter`].
+///
+/// [`into_iter`]: ScratchBuffer::into_iter
 #[derive(Debug)]
-pub struct IntoIter<T> {
-    inner: ScratchBuffer<T>,
+pub struct IntoIter<T, A>
+where
+    A: Allocator,
+{
+    inner: ScratchBuffer<T, A>,
     len: usize,
     index: usize,
 }
 
-impl<T> Iterator for IntoIter<T> {
+impl<T, A> Iterator for IntoIter<T, A>
+where
+    A: Allocator,
+{
     type Item = T;
 
     fn next(&mut self) -> Option<Self::Item> {
@@ -260,7 +297,9 @@ impl<T> Iterator for IntoIter<T> {
             return None;
         }
 
-        let elem = unsafe { self.inner.ptr.add(self.index).read() };
+        let elem = unsafe { self.inner.buf.get_unchecked(self.index) };
+        let elem = unsafe { elem.as_ref_unchecked().assume_init_read() };
+
         self.index += 1;
         Some(elem)
     }
@@ -270,51 +309,50 @@ impl<T> Iterator for IntoIter<T> {
     }
 }
 
-impl<T> ExactSizeIterator for IntoIter<T> {
+impl<T, A> ExactSizeIterator for IntoIter<T, A>
+where
+    A: Allocator,
+{
     fn len(&self) -> usize {
-        self.inner.len()
+        self.len - self.index
     }
 }
 
-impl<T> Drop for IntoIter<T> {
+impl<T, A> FusedIterator for IntoIter<T, A> where A: Allocator {}
+
+impl<T, A> Drop for IntoIter<T, A>
+where
+    A: Allocator,
+{
     fn drop(&mut self) {
-        if needs_drop::<T>() {
-            // We have consumed the region ..index (exclusive) and must
-            // not drop these elements again.
-            // The region index..len (both exclusive) is still initialized
-            // and needs to be dropped.
-            while self.index < self.len {
-                // SAFETY: The elements index..len are still initialized.
-                unsafe {
-                    let ptr = self.inner.ptr.add(self.index);
-                    ptr.drop_in_place();
-                    self.index += 1;
-                }
+        // We have consumed the region ..index (exclusive) and must
+        // not drop these elements again.
+        // The region index..len (both exclusive) is still initialized
+        // and needs to be dropped.
+        let init_slice = unsafe { self.inner.buf.get_unchecked_mut(self.index..self.len) };
+        for elem in init_slice {
+            // SAFETY: The elements index..len are still initialized.
+            unsafe {
+                elem.get_mut().assume_init_drop();
             }
         }
-
-        // Dropping `ScratchBuffer` will deallocate the memory.
-        // When this type was created the len of the buffer was
-        // set to 0.
-        // This means the drop of the buffer will not drop any
-        // elements again and only free the allocation.
-        debug_assert_eq!(self.inner.len(), 0);
     }
-}
-
-impl<T> FusedIterator for IntoIter<T> {}
-
-fn array_layout<T>(len: usize) -> Layout {
-    Layout::array::<T>(len).unwrap_or_else(|_| panic!("capacity overflow"))
 }
 
 #[cfg(test)]
 mod tests {
     use super::ScratchBuffer;
 
+    // Miri test
+    #[test]
+    fn scratch_buffer_new_empty() {
+        let arena = ScratchBuffer::<String>::new(0);
+        drop(arena);
+    }
+
+    // Miri test
     #[test]
     fn scratch_buffer_insert() {
-        // Miri test
         let arena = ScratchBuffer::new(16);
 
         let vals: Vec<_> = (0..16).map(|index| arena.insert(index)).collect();
@@ -370,5 +408,17 @@ mod tests {
         assert_eq!(iter.next().as_deref(), Some("0"));
         assert_eq!(iter.next().as_deref(), Some("1"));
         drop(iter);
+    }
+
+    #[test]
+    fn scratch_buffer_insert_and_use() {
+        let arena = ScratchBuffer::new(3);
+        let a = arena.insert("Hello");
+        let b = arena.insert("World");
+        let c = arena.insert("!");
+
+        assert_eq!(*a, "Hello");
+        assert_eq!(*b, "World");
+        assert_eq!(*c, "!");
     }
 }
