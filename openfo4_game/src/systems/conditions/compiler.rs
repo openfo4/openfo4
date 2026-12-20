@@ -177,6 +177,32 @@ fn lower_condition(translator: &mut Translator, condition: &Condition) -> Value 
             let value = translator.call(entity, "GetScale", &[], Type::Float);
             (value, Type::Float)
         }
+        // Object Reference Cell
+        ConditionFunction::GetInCell { cell } => {
+            let cell = translator.create_global(*cell, "Cell");
+            let is = translator.call(entity, "GetParentCell", &[], "Cell");
+            let value = translator.cmp_eq(is, cell);
+            (value, Type::Bool)
+        }
+        ConditionFunction::GetInSameCell { reference } => {
+            let other = translator.create_global(*reference, "ObjectReference");
+            let other = translator.call(other, "GetParentCell", &[], "Cell");
+            let cell = translator.call(entity, "GetParentCell", &[], "Cell");
+            let value = translator.cmp_eq(cell, other);
+            (value, Type::Bool)
+        }
+        ConditionFunction::IsInInterior => {
+            let cell = translator.call(entity, "GetParentCell", &[], "Cell");
+            translator.skip_if_false(cell.clone());
+            let value = translator.call(cell, "IsInterior", &[], Type::Bool);
+            (value, Type::Bool)
+        }
+        ConditionFunction::GetInContainer(container) => {
+            let container = translator.create_global(*container, "ObjectReference");
+            let is = translator.call(entity, "GetContainer", &[], "ObjectReference");
+            let value = translator.cmp_eq(is, container);
+            (value, Type::Bool)
+        }
         // Object Reference
         ConditionFunction::GetLocked => {
             let value = translator.call(entity, "IsLocked", &[], Type::Bool);
@@ -215,6 +241,19 @@ fn lower_condition(translator: &mut Translator, condition: &Condition) -> Value 
         }
         ConditionFunction::IsPowered => {
             let value = translator.call(entity, "IsPowered", &[], Type::Bool);
+            (value, Type::Bool)
+        }
+        ConditionFunction::HasLinkedRef { keyword } => {
+            let keyword = translator.create_global(*keyword, "Keyword");
+            let linked = translator.call(entity, "GetLinkedRef", &[keyword], "ObjectReference");
+            let value = translator.cmp_neq(linked, Value::Null);
+            (value, Type::Bool)
+        }
+        ConditionFunction::IsLinkedTo(other, keyword) => {
+            let keyword = translator.create_global(*keyword, "Keyword");
+            let other = translator.create_global(*other, "ObjectReference");
+            let linked = translator.call(entity, "GetLinkedRef", &[keyword], "ObjectReference");
+            let value = translator.cmp_eq(linked, other);
             (value, Type::Bool)
         }
         // Animation
@@ -275,6 +314,29 @@ fn lower_condition(translator: &mut Translator, condition: &Condition) -> Value 
         }
         ConditionFunction::IsBleedingOut => {
             let value = translator.cast_and_call(entity, "Actor", "IsBleedingOut", &[], Type::Bool);
+            (value, Type::Bool)
+        }
+        ConditionFunction::HasPerk { perk } => {
+            let perk = translator.create_global(*perk, "Perk");
+            let value = translator.cast_and_call(entity, "Actor", "HasPerk", &[perk], Type::Bool);
+            (value, Type::Bool)
+        }
+        ConditionFunction::HasSpell { effect_item } => {
+            let spell = translator.create_global(*effect_item, "Spell");
+            let value = translator.cast_and_call(entity, "Actor", "HasSpell", &[spell], Type::Bool);
+            (value, Type::Bool)
+        }
+        ConditionFunction::GetIsRace { race } => {
+            let race = translator.create_global(*race, "Race");
+            let is = translator.cast_and_call(entity, "Actor", "GetRace", &[], "Race");
+            let value = translator.cmp_eq(is, race);
+            (value, Type::Bool)
+        }
+        ConditionFunction::SameRace { actor } => {
+            let other = translator.create_global(*actor, "Actor");
+            let other = translator.call(other, "GetRace", &[], "Race");
+            let race = translator.cast_and_call(entity, "Actor", "GetRace", &[], "Race");
+            let value = translator.cmp_eq(race, other);
             (value, Type::Bool)
         }
         // Actor Movement State
@@ -349,9 +411,51 @@ fn lower_condition(translator: &mut Translator, condition: &Condition) -> Value 
         ConditionFunction::IsAttacking => (Value::Bool(false), Type::Bool),
         ConditionFunction::IsMeleeAttacking => (Value::Bool(false), Type::Bool),
         ConditionFunction::GetActorStance => (Value::Int(0), Type::Int),
+        ConditionFunction::GetDetected { actor } => {
+            let other = translator.create_global(*actor, "Actor");
+            let value =
+                translator.cast_and_call(entity, "Actor", "IsDetectedBy", &[other], Type::Bool);
+            (value, Type::Bool)
+        }
+        ConditionFunction::IsHostileToActor(other) => {
+            let other = translator.create_global(*other, "Actor");
+            let value =
+                translator.cast_and_call(entity, "Actor", "IsHostileToActor", &[other], Type::Bool);
+            (value, Type::Bool)
+        }
+        ConditionFunction::HasMagicEffect { base_effect } => {
+            let effect = translator.create_global(*base_effect, "MagicEffect");
+            let value =
+                translator.cast_and_call(entity, "Actor", "HasMagicEffect", &[effect], Type::Bool);
+            (value, Type::Bool)
+        }
+        ConditionFunction::HasMagicEffectKeyword(keyword) => {
+            let keyword = translator.create_global(*keyword, "Keyword");
+            let value = translator.cast_and_call(
+                entity,
+                "Actor",
+                "HasMagicEffectWithKeyword",
+                &[keyword],
+                Type::Bool,
+            );
+            (value, Type::Bool)
+        }
         // Furniture
-        ConditionFunction::GetSitting => (Value::Bool(false), Type::Bool),
-        ConditionFunction::GetSleeping => (Value::Bool(false), Type::Bool),
+        ConditionFunction::GetSitting => {
+            let value = translator.cast_and_call(entity, "Actor", "GetSitState", &[], Type::Int);
+            (value, Type::Int)
+        }
+        ConditionFunction::GetSleeping => {
+            let value = translator.cast_and_call(entity, "Actor", "GetSleepState", &[], Type::Int);
+            (value, Type::Int)
+        }
+        // Package
+        ConditionFunction::GetIsCurrentPackage { package } => {
+            let package = translator.create_global(*package, "Package");
+            let is = translator.cast_and_call(entity, "Actor", "GetCurrentPackage", &[], "Package");
+            let value = translator.cmp_eq(is, package);
+            (value, Type::Bool)
+        }
         // Weather
         ConditionFunction::IsPleasant
         | ConditionFunction::IsCloudy
@@ -368,7 +472,7 @@ fn lower_condition(translator: &mut Translator, condition: &Condition) -> Value 
                 _ => unreachable!(),
             };
 
-            let value = translator.icmp_eq(lhs, Value::Int(rhs.to_i32()));
+            let value = translator.cmp_eq(lhs, Value::Int(rhs.to_i32()));
             (value, Type::Bool)
         }
         // Quest
@@ -694,7 +798,7 @@ impl Translator {
         dst
     }
 
-    fn icmp_eq(&mut self, lhs: Value, rhs: Value) -> Value {
+    fn cmp_eq(&mut self, lhs: Value, rhs: Value) -> Value {
         let dst = Value::Ident(self.alloc_value(Type::Bool.to_str()));
         self.func.instructions.push(Instruction::CmpEq(Binop {
             lhs,
@@ -702,6 +806,15 @@ impl Translator {
             dst: dst.clone(),
         }));
         dst
+    }
+
+    fn cmp_neq(&mut self, lhs: Value, rhs: Value) -> Value {
+        let eq = self.cmp_eq(lhs, rhs);
+        self.func.instructions.push(Instruction::Not(Unop {
+            src: eq.clone(),
+            dst: eq.clone(),
+        }));
+        eq
     }
 
     fn alloc_value(&mut self, ty: &str) -> String {
