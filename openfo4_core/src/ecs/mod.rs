@@ -63,7 +63,12 @@ impl World {
 
     pub fn spawn(&mut self, components: impl DynamicBundle) -> Entity {
         let entity = self.reserve_entity();
-        self.insert_unchecked(entity, components);
+
+        // SAFETY: We have just created the entity.
+        unsafe {
+            self.insert_unchecked(entity, components);
+        }
+
         entity
     }
 
@@ -80,7 +85,11 @@ impl World {
             return Err(NoSuchEntity);
         }
 
-        self.insert_unchecked(entity, components);
+        // SAFETY: We have just checked that the entity exists.
+        unsafe {
+            self.insert_unchecked(entity, components);
+        }
+
         Ok(())
     }
 
@@ -97,7 +106,13 @@ impl World {
     }
 
     /// Inserts a new set of components, assuming that the given [`Entity`] exists in this `World`.
-    fn insert_unchecked<T>(&mut self, entity: Entity, components: T)
+    ///
+    /// # Safety
+    ///
+    /// The given [`Entity`] must not have been destroyed with [`despawn`] yet.
+    ///
+    /// [`despawn`]: Self::despawn
+    unsafe fn insert_unchecked<T>(&mut self, entity: Entity, components: T)
     where
         T: DynamicBundle,
     {
@@ -105,21 +120,40 @@ impl World {
 
         self.world.flush();
 
-        let e = self.world.entity(entity.0).unwrap();
-        components.mark_pre_insert(e, entity, &mut self.lifecycle);
+        // SAFETY: The caller guarantees that the entity is valid.
+        // We have just called `flush` to make any reserved entities visible.
+        let e = unsafe { self.world.entity(entity.0).unwrap_unchecked() };
 
-        self.world.insert(entity.0, components.into_raw()).unwrap();
+        // SAFETY: We have called `init` on the components.
+        unsafe {
+            components.mark_pre_insert(e, entity, &mut self.lifecycle);
+        }
+
+        // SAFETY: The caller guarantees that the entity exists.
+        unsafe {
+            self.world
+                .insert(entity.0, components.into_raw())
+                .unwrap_unchecked();
+        }
     }
 
+    /// Remove a set of components from the entity.
     pub fn remove<T>(&mut self, entity: Entity) -> Result<T, ComponentError>
     where
         T: Bundle + 'static,
     {
         let components = self.world.remove::<T>(entity.0)?;
-        T::mark_post_removal(entity, &mut self.lifecycle);
+
+        // SAFETY: Since we have components that were removed, those
+        // components must have been registered previously.
+        unsafe {
+            T::mark_post_removal(entity, &mut self.lifecycle);
+        }
+
         Ok(components)
     }
 
+    /// Remove a single component from the entity.
     pub fn remove_one<T>(&mut self, entity: Entity) -> Result<T, ComponentError>
     where
         T: Component,
@@ -132,11 +166,17 @@ impl World {
         let e = self.world.entity(entity.0)?;
 
         for id in e.component_types() {
-            let map = self.lifecycle.removed.get_mut(&id).unwrap();
+            // SAFETY: All components that are on the entity have been inserted
+            // and therefore been registered previously.
+            let map = unsafe { self.lifecycle.removed.get_mut(&id).unwrap_unchecked() };
             map.get_mut().insert(entity);
         }
 
-        self.world.despawn(entity.0).unwrap();
+        // SAFETY: We have accessed the entity, so it must still exist.
+        unsafe {
+            self.world.despawn(entity.0).unwrap_unchecked();
+        }
+
         Ok(())
     }
 
@@ -293,6 +333,8 @@ impl World {
 
 #[derive(Debug, Default)]
 struct LifecycleEvents {
+    /// If the component is inside the `exists` map it also is in all other maps.
+    exists: TypeIdMap<()>,
     added: TypeIdMap<RwLock<HashSet<Entity>>>,
     changed: TypeIdMap<RwLock<HashSet<Entity>>>,
     removed: TypeIdMap<RwLock<HashSet<Entity>>>,
@@ -508,8 +550,17 @@ pub trait DynamicBundle {
     #[doc(hidden)]
     fn init(&self, world: &mut World);
 
+    /// # Safety
+    ///
+    /// - The caller must have called `init` before calling this function.
+    /// - The [`LifecycleEvents`] passed to this function must be of the type of `Self`.
     #[doc(hidden)]
-    fn mark_pre_insert(&self, entity: hecs::EntityRef<'_>, e: Entity, events: &mut LifecycleEvents);
+    unsafe fn mark_pre_insert(
+        &self,
+        entity: hecs::EntityRef<'_>,
+        e: Entity,
+        events: &mut LifecycleEvents,
+    );
 
     #[doc(hidden)]
     fn for_each_type_id<F>(&self, f: F)
@@ -525,8 +576,12 @@ pub trait DynamicBundle {
     reason = "The private types are part of the private trait implementation"
 )]
 pub trait Bundle: hecs::Bundle {
+    /// # Safety
+    ///
+    /// - The caller must have called `init` before calling this function.
+    /// - The [`LifecycleEvents`] passed to this function must be of the type of `Self`.
     #[doc(hidden)]
-    fn mark_post_removal(entity: Entity, events: &mut LifecycleEvents);
+    unsafe fn mark_post_removal(entity: Entity, events: &mut LifecycleEvents);
 }
 
 macro_rules! impl_bundle_tuple {
@@ -549,13 +604,13 @@ macro_rules! impl_bundle_tuple {
                 )*
             }
 
-            fn mark_pre_insert(&self, entity: hecs::EntityRef<'_>, e: Entity, events: &mut LifecycleEvents) {
+            unsafe fn mark_pre_insert(&self, entity: hecs::EntityRef<'_>, e: Entity, events: &mut LifecycleEvents) {
                 $(
                     {
                         let map = if entity.has::<$t>() { &mut events.changed } else { &mut events.added };
                         // The caller guarantees that it called `Self::init` before calling
                         // this function, which will setup the lifecycle event set for all our components.
-                        let set = map.get_mut(&TypeId::of::<$t>()).unwrap();
+                        let set = unsafe { map.get_mut(&TypeId::of::<$t>()).unwrap_unchecked() };
                         set.get_mut().insert(e);
                     }
                 )*
@@ -585,12 +640,12 @@ macro_rules! impl_bundle_tuple {
                 $t: Component,
             )*
         {
-            fn mark_post_removal(entity: Entity, events: &mut LifecycleEvents) {
+            unsafe fn mark_post_removal(entity: Entity, events: &mut LifecycleEvents) {
                 $(
                     {
                         // The caller guarantees that it called `Self::init` before calling
                         // this function, which will setup the lifecycle event set for all our components.
-                        let set = events.removed.get_mut(&TypeId::of::<$t>()).unwrap();
+                        let set = unsafe { events.removed.get_mut(&TypeId::of::<$t>()).unwrap_unchecked() };
                         set.get_mut().insert(entity);
                     }
                 )*
@@ -623,9 +678,20 @@ where
 }
 
 fn register_type_once_dynamic(world: &mut World, id: TypeId) {
-    world.lifecycle.added.entry(id).or_default();
-    world.lifecycle.changed.entry(id).or_default();
-    world.lifecycle.removed.entry(id).or_default();
+    #[inline(never)]
+    #[cold]
+    fn register_type_once_dynamic_cold(world: &mut World, id: TypeId) {
+        world.lifecycle.exists.insert(id, ());
+        world.lifecycle.added.entry(id).or_default();
+        world.lifecycle.changed.entry(id).or_default();
+        world.lifecycle.removed.entry(id).or_default();
+    }
+
+    // This branch is only ever taken once for each component.
+    if !world.lifecycle.exists.contains_key(&id) {
+        std::hint::cold_path();
+        register_type_once_dynamic_cold(world, id);
+    }
 }
 
 pub trait Component: hecs::Component {}

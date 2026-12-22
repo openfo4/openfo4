@@ -32,7 +32,6 @@ openfo4_pex = { version = "0.1.0", path = "../openfo4_pex" }
 openfo4_config = { version = "0.1.0", path = "../openfo4_config" }
 
 glam = { workspace = true, features = ["bytemuck"] }
-hecs = { workspace = true }
 tracing = { workspace = true }
 bytes = "1.10.1"
 thiserror = { workspace = true }

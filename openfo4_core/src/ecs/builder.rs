@@ -65,7 +65,12 @@ impl<'a> DynamicBundle for BuiltEntity<'a> {
         }
     }
 
-    fn mark_pre_insert(&self, entity: EntityRef<'_>, e: Entity, events: &mut LifecycleEvents) {
+    unsafe fn mark_pre_insert(
+        &self,
+        entity: EntityRef<'_>,
+        e: Entity,
+        events: &mut LifecycleEvents,
+    ) {
         // FIXME: This always iterates over all current components on the entity.
         // There is no `has_dynamic` or similar that allows us to query by `TypeId` directly.
         // We need to rework this somehow to avoid this unnecessary overhead.
@@ -74,7 +79,7 @@ impl<'a> DynamicBundle for BuiltEntity<'a> {
             if entities.remove(&id) {
                 // The caller guarantees that it called `Self::init` before calling
                 // this function, which will setup the lifecycle event set for all our components.
-                let set = events.changed.get_mut(&id).unwrap();
+                let set = unsafe { events.changed.get_mut(&id).unwrap_unchecked() };
                 set.get_mut().insert(e);
             }
         }
@@ -82,7 +87,7 @@ impl<'a> DynamicBundle for BuiltEntity<'a> {
         for id in entities {
             // The caller guarantees that it called `Self::init` before calling
             // this function, which will setup the lifecycle event set for all our components.
-            let set = events.added.get_mut(&id).unwrap();
+            let set = unsafe { events.added.get_mut(&id).unwrap_unchecked() };
             set.get_mut().insert(e);
         }
     }
