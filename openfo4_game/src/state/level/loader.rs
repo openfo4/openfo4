@@ -126,6 +126,25 @@ impl EntityLoader {
         })))
     }
 
+    /// Returns the placed reference entity for a unique actor.
+    ///
+    /// Unlike [`load`], the given id is a reference to an [`Npc`] entity, not a placed reference
+    /// or actor. If no reference of the actor exists, `None` is returned. If multiple references
+    /// of the actor exist, it is unspecified which one is returned.
+    ///
+    /// [`Npc`]: openfo4_esp::Npc
+    pub async fn load_unique_actor(
+        &self,
+        id: RecordId,
+        flags: PartialEntityFlags,
+    ) -> Result<Option<EntityRef>, ()> {
+        let Some(id) = self.state.persistent.unique_actors.get(&id) else {
+            return Ok(None);
+        };
+
+        self.load(*id, flags).await.map(Some)
+    }
+
     /// Loads the entity with the given id.
     ///
     /// If the entity is not fully loaded, the custom closure `F` will be used to perform the
