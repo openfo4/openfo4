@@ -1,21 +1,31 @@
+mod material;
+
 use std::sync::Arc;
 
+use crossbeam::queue::SegQueue;
 use glam::{UVec2, Vec2, Vec3};
 use hashbrown::HashMap;
-use openfo4_asset::Handle;
+use openfo4_asset::{AssetLoader, Handle};
 use openfo4_common::components::Transform;
-use openfo4_core::ecs::{Entity, World};
-use openfo4_core::transform::ConvertCoordinateSystem;
+use openfo4_core::ecs::{CommandBuffer, Entity, World};
+use openfo4_core::record::RecordId;
 use openfo4_core_pipeline::entities::{Entities, MaterialHandle};
 use openfo4_core_pipeline::material::StandardMaterial;
 use openfo4_core_pipeline::terrain::{TerrainMaterial, TerrainMaterialLayer};
+use openfo4_esp::records::{LandLandTexture, LandTextureAlphaLayerPoint, Quadrant};
+use openfo4_esp::{RecordData, RecordKind};
 use openfo4_render::mesh::{Indices, Mesh};
+use openfo4_tasks::TaskPool;
 use openfo4_tracing::trace_span;
 
 use crate::assets::texture::FileImageHandle;
 use crate::cell::{CELL_SIZE, CellId};
-use crate::components::{Player, WorldSpace};
+use crate::components::{NiTransform, WorldSpace};
 use crate::render::RenderObject;
+use crate::state::esp::EspLoader;
+use crate::state::terrain::material::{
+    load_default_terrain_material, load_terrain_material_from_form,
+};
 
 const QUAD_POINTS: UVec2 = UVec2::splat(17);
 
@@ -31,93 +41,270 @@ pub const LAND_OFFSET: Vec3 = Vec3::new(2048.0, 2048.0, 0.0);
 const QUAD_SIZE: UVec2 = CELL_SIZE.checked_div(UVec2::splat(2)).unwrap();
 
 pub struct TerrainManager {
-    regions: HashMap<CellId, TerrainRegion>,
+    esp: Arc<EspLoader>,
+    loader: AssetLoader,
     entities: Entities,
+    terrain: HashMap<Entity, TerrainState>,
+    events: Arc<SegQueue<(Entity, [BuiltQuad; 4])>>,
+    pool: Arc<TaskPool>,
 }
 
 impl TerrainManager {
-    pub fn new(entities: Entities) -> Self {
+    pub fn new(
+        entities: Entities,
+        esp: Arc<EspLoader>,
+        loader: AssetLoader,
+        pool: Arc<TaskPool>,
+    ) -> Self {
         Self {
             entities,
-            regions: HashMap::new(),
+            esp,
+            pool,
+            terrain: HashMap::new(),
+            loader,
+            events: Arc::default(),
         }
     }
 
     pub fn update(&mut self, world: &mut World) {
         let _span = trace_span!("TerrainManager::update").entered();
 
-        let Some((_, worldspace, _)) = world
-            .query_mut::<(&Transform, &WorldSpace, &Player)>()
-            .into_iter()
-            .next()
-        else {
-            return;
-        };
+        let mut commands = CommandBuffer::new();
 
-        let worldspace = *worldspace;
+        let view = world.view::<(&TerrainMeshDescriptor, &Transform, &WorldSpace)>();
 
-        for (cell, region) in &mut self.regions {
-            if !region.entities.is_empty() {
+        for entity in world
+            .component_added::<TerrainMeshDescriptor>()
+            .chain(world.component_changed::<TerrainMeshDescriptor>())
+            .chain(world.component_added::<Transform>())
+            .chain(world.component_added::<WorldSpace>())
+        {
+            let Some((descriptor, _, _)) = view.get(entity) else {
+                continue;
+            };
+
+            if self.terrain.contains_key(&entity) {
                 continue;
             }
 
-            let q0 = build_quadrant(&region, &self.entities, TerrainQuadrant::LxLy);
-            let q1 = build_quadrant(&region, &self.entities, TerrainQuadrant::LxHy);
-            let q2 = build_quadrant(&region, &self.entities, TerrainQuadrant::HxLy);
-            let q3 = build_quadrant(&region, &self.entities, TerrainQuadrant::HxHy);
+            let id = descriptor.land;
 
-            let t0 = Transform::from_translation(cell.min().extend(0.0) + LAND_OFFSET).to_opengl();
-            let t1 = Transform::from_translation(
-                cell.min().extend(0.0) + LAND_OFFSET + Vec3::new(0.0, QUAD_SIZE.y as f32, 0.0),
-            )
-            .to_opengl();
-            let t2 = Transform::from_translation(
-                cell.min().extend(0.0) + LAND_OFFSET + Vec3::new(QUAD_SIZE.x as f32, 0.0, 0.0),
-            )
-            .to_opengl();
-            let t3 = Transform::from_translation(
-                cell.min().extend(0.0)
-                    + LAND_OFFSET
-                    + Vec3::new(QUAD_SIZE.x as f32, QUAD_SIZE.y as f32, 0.0),
-            )
-            .to_opengl();
+            let esp = self.esp.clone();
+            let loader = self.loader.clone();
+            let entities = self.entities.clone();
+            let events = self.events.clone();
+            self.pool
+                .spawn(async move {
+                    let terrain = load_terrain(&esp, &loader, id).await;
 
-            let e0 = world.spawn((t0, q0, worldspace));
-            let e1 = world.spawn((t1, q1, worldspace));
-            let e2 = world.spawn((t2, q2, worldspace));
-            let e3 = world.spawn((t3, q3, worldspace));
-            region.entities.extend([e0, e1, e2, e3]);
+                    let q0 = build_quadrant(&terrain, &entities, TerrainQuadrant::LxLy);
+                    let q1 = build_quadrant(&terrain, &entities, TerrainQuadrant::LxHy);
+                    let q2 = build_quadrant(&terrain, &entities, TerrainQuadrant::HxLy);
+                    let q3 = build_quadrant(&terrain, &entities, TerrainQuadrant::HxHy);
+
+                    let t0 = LAND_OFFSET;
+                    let t1 = LAND_OFFSET + Vec3::new(0.0, QUAD_SIZE.y as f32, 0.0);
+                    let t2 = LAND_OFFSET + Vec3::new(QUAD_SIZE.x as f32, 0.0, 0.0);
+                    let t3 = LAND_OFFSET + Vec3::new(QUAD_SIZE.x as f32, QUAD_SIZE.y as f32, 0.0);
+
+                    events.push((
+                        entity,
+                        [
+                            BuiltQuad {
+                                object: q0,
+                                offset: t0,
+                            },
+                            BuiltQuad {
+                                object: q1,
+                                offset: t1,
+                            },
+                            BuiltQuad {
+                                object: q2,
+                                offset: t2,
+                            },
+                            BuiltQuad {
+                                object: q3,
+                                offset: t3,
+                            },
+                        ],
+                    ));
+                })
+                .deatch();
+
+            self.terrain.insert(entity, TerrainState { entities: None });
+        }
+
+        for entity in world
+            .component_removed::<TerrainMeshDescriptor>()
+            .chain(world.component_removed::<Transform>())
+            .chain(world.component_removed::<WorldSpace>())
+        {
+            let Some(state) = self.terrain.remove(&entity) else {
+                continue;
+            };
+
+            for entity in state.entities.iter().flatten() {
+                commands.despawn(*entity);
+            }
+        }
+
+        while let Some((entity, quads)) = self.events.pop() {
+            let Some(state) = self.terrain.get_mut(&entity) else {
+                continue;
+            };
+
+            let Some((_, transform, worldspace)) = view.get(entity) else {
+                continue;
+            };
+
+            let transform = CellId::from(NiTransform::from(*transform));
+
+            let entities = quads.map(|quad| {
+                let translation = transform.min().extend(0.0) + quad.offset;
+                let transform = Transform::from(NiTransform::from_translation(translation));
+
+                let entity = world.reserve_entity();
+                commands.insert(entity, (quad.object, transform, *worldspace));
+                entity
+            });
+            state.entities = Some(entities);
+        }
+
+        drop(view);
+        commands.run_on(world);
+    }
+}
+
+#[derive(Clone, Debug)]
+struct BuiltQuad {
+    object: RenderObject,
+    offset: Vec3,
+}
+
+async fn load_terrain(esp: &EspLoader, loader: &AssetLoader, id: RecordId) -> TerrainRegion {
+    let land = esp.lookup(Some(RecordKind::Land), id).await.unwrap();
+    let RecordData::Land(land) = land.local.data else {
+        todo!();
+    };
+
+    let mut heights = Box::new([[0.0; 33]; 33]);
+    for a in 0..33 {
+        for b in 0..33 {
+            let height = land.vertex_height.as_ref().unwrap().heightmap[a][b];
+            heights[a][b] = height;
         }
     }
 
-    pub fn insert(&mut self, region: TerrainRegion) {
-        self.regions.insert(region.cell, region);
+    let mut normals = Box::new([[Vec3::ZERO; 33]; 33]);
+    for a in 0..33 {
+        for b in 0..33 {
+            let [x, y, z] = land.vertex_normals.as_ref().unwrap()[b * 33 + a];
+            normals[a][b] =
+                (Vec3::new(x as f32, y as f32, z as f32) / i8::MAX as f32).normalize_or_zero();
+        }
+    }
+
+    let mut layers = Vec::new();
+
+    let mut base_layer_loaded_bottom_left = false;
+    let mut base_layer_loaded_bottom_right = false;
+    let mut base_layer_loaded_top_left = false;
+    let mut base_layer_loaded_top_right = false;
+
+    for base_layer in &land.base_layer {
+        if let Some(layer) = load_terrain_layer(id, base_layer, None, esp, loader).await {
+            layers.push(layer);
+
+            match base_layer.quadrant {
+                Quadrant::BottomLeft => base_layer_loaded_bottom_left = true,
+                Quadrant::BottomRight => base_layer_loaded_bottom_right = true,
+                Quadrant::TopLeft => base_layer_loaded_top_left = true,
+                Quadrant::TopRight => base_layer_loaded_top_right = true,
+            }
+        }
+    }
+
+    for (base_layer_loaded, position) in [
+        (base_layer_loaded_bottom_left, TerrainQuadrant::LxLy),
+        (base_layer_loaded_bottom_right, TerrainQuadrant::HxLy),
+        (base_layer_loaded_top_left, TerrainQuadrant::LxHy),
+        (base_layer_loaded_top_right, TerrainQuadrant::HxHy),
+    ] {
+        if base_layer_loaded {
+            continue;
+        }
+
+        let material = load_default_terrain_material(loader).await;
+
+        layers.push(TerrainLayer {
+            position,
+            layer: -1,
+            alpha: [[1.0; 17]; 17],
+            diffuse_texture: material.diffuse_texture,
+            normal_texture: material.normal_texture,
+            smooth_spec_texture: material.smooth_spec_texture,
+            smoothness: material.smoothness,
+            specular_strength: material.specular_strength,
+        });
+    }
+
+    for alpha_layer in &land.alpha_layer.0 {
+        if let Some(layer) = load_terrain_layer(
+            id,
+            &alpha_layer.texture,
+            Some(&alpha_layer.alpha_layer_data.0),
+            esp,
+            loader,
+        )
+        .await
+        {
+            layers.push(layer);
+        }
+    }
+
+    layers.sort_by(|a, b| a.layer.cmp(&b.layer));
+
+    TerrainRegion {
+        heights,
+        normals,
+        layers,
     }
 }
 
-#[derive(Clone, Debug)]
-pub struct TerrainRegion {
-    pub cell: CellId,
-    pub heights: Box<[[f32; 33]; 33]>,
-    pub normals: Box<[[Vec3; 33]; 33]>,
-    pub layers: Arc<Vec<TerrainLayer>>,
-    pub entities: Vec<Entity>,
+#[derive(Debug)]
+struct TerrainState {
+    entities: Option<[Entity; 4]>,
 }
 
 #[derive(Clone, Debug)]
-pub struct TerrainLayer {
-    pub position: TerrainQuadrant,
-    pub layer: i16,
-    pub alpha: [[f32; 17]; 17],
-    pub diffuse_texture: Option<Handle<FileImageHandle>>,
-    pub normal_texture: Option<Handle<FileImageHandle>>,
-    pub smooth_spec_texture: Option<Handle<FileImageHandle>>,
-    pub smoothness: f32,
-    pub specular_strength: f32,
+pub struct TerrainMeshDescriptor {
+    /// The id of the [`Land`] record.
+    ///
+    /// [`Land`]: openfo4_esp::Land
+    pub land: RecordId,
+}
+
+#[derive(Clone, Debug)]
+struct TerrainRegion {
+    heights: Box<[[f32; 33]; 33]>,
+    normals: Box<[[Vec3; 33]; 33]>,
+    layers: Vec<TerrainLayer>,
+}
+
+#[derive(Clone, Debug)]
+struct TerrainLayer {
+    position: TerrainQuadrant,
+    layer: i16,
+    alpha: [[f32; 17]; 17],
+    diffuse_texture: Option<Handle<FileImageHandle>>,
+    normal_texture: Option<Handle<FileImageHandle>>,
+    smooth_spec_texture: Option<Handle<FileImageHandle>>,
+    smoothness: f32,
+    specular_strength: f32,
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
-pub enum TerrainQuadrant {
+enum TerrainQuadrant {
     /// Low X Low Y
     LxLy,
     /// Low X High Y
@@ -231,4 +418,60 @@ fn build_quadrant_material(entities: &Entities, regions: &[&TerrainLayer]) -> Ma
     }
 
     entities.create_terrain_material(TerrainMaterial { layers })
+}
+
+async fn load_terrain_layer(
+    land_id: RecordId,
+    texture: &LandLandTexture,
+    alpha_layer: Option<&[LandTextureAlphaLayerPoint]>,
+    esp_loader: &EspLoader,
+    loader: &AssetLoader,
+) -> Option<TerrainLayer> {
+    let material = if !texture.land_texture.is_null() {
+        let id = esp_loader
+            .resolve_form(texture.land_texture, land_id)
+            .unwrap();
+        match load_terrain_material_from_form(esp_loader, loader, id).await {
+            Ok(material) => material,
+            Err(err) => {
+                tracing::error!("failed to load terrain layer for {land_id}: {}", err);
+                load_default_terrain_material(loader).await
+            }
+        }
+    } else {
+        load_default_terrain_material(loader).await
+    };
+
+    let position = match texture.quadrant {
+        Quadrant::BottomLeft => TerrainQuadrant::LxLy,
+        Quadrant::BottomRight => TerrainQuadrant::HxLy,
+        Quadrant::TopLeft => TerrainQuadrant::LxHy,
+        Quadrant::TopRight => TerrainQuadrant::HxHy,
+    };
+
+    let alpha = if let Some(alpha_layer) = alpha_layer {
+        let mut alpha = [[0.0; 17]; 17];
+
+        for point in alpha_layer {
+            let x = point.position % 17;
+            let y = point.position / 17;
+            alpha[x as usize][y as usize] = point.alpha;
+        }
+
+        alpha
+    } else {
+        // If the alpha layer is missing it is considered fully opaque (1.0).
+        [[1.0; 17]; 17]
+    };
+
+    Some(TerrainLayer {
+        position,
+        layer: texture.texture_layer,
+        alpha,
+        diffuse_texture: material.diffuse_texture,
+        normal_texture: material.normal_texture,
+        smooth_spec_texture: material.smooth_spec_texture,
+        smoothness: material.smoothness,
+        specular_strength: material.specular_strength,
+    })
 }

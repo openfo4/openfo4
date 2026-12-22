@@ -39,7 +39,7 @@ use crate::state::level::partial::{LodLevel, PartialEntityFlags};
 use crate::state::level::terrain::load_land;
 use crate::state::level::{LoadContext, TransientEntityId};
 use crate::state::npc::ObjectKeywords;
-use crate::state::terrain::{TerrainManager, TerrainRegion};
+use crate::state::terrain::TerrainMeshDescriptor;
 use crate::systems::FacingDirection;
 use crate::systems::door::{Door, DoorState, PortalDoor};
 use crate::systems::equipment::{Equipment, equip_item};
@@ -70,7 +70,7 @@ pub struct SpawnEntity {
     pub door: Option<Door>,
     pub inventory: Option<Inventory>,
     pub placed_item: Option<PlacedItem>,
-    pub terrain: Option<TerrainRegion>,
+    pub terrain: Option<TerrainMeshDescriptor>,
     pub script: Option<ScriptObject>,
     pub keywords: ObjectKeywords,
     pub trigger_box: Option<TriggerBox>,
@@ -90,7 +90,6 @@ impl SpawnEntity {
         self,
         world: &mut World,
         events: &mut EventBus,
-        terrain_manager: &mut TerrainManager,
         script_entities: &ScriptEntities,
         entity: Entity,
         loader: &EntityLoader,
@@ -304,7 +303,7 @@ impl SpawnEntity {
         }
 
         if let Some(terrain) = terrain {
-            terrain_manager.insert(terrain);
+            world.insert_one(entity, terrain).unwrap();
         }
 
         if let Ok(mut body) = world.get::<&mut RigidBody>(entity) {
