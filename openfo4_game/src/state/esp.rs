@@ -19,6 +19,7 @@ pub struct EspLoaderBuilder<T = EspFile<File>> {
     files: Slab<usize, FileEntry<T>>,
     hardcoded: HashMap<RecordId, Record>,
     hardcoded_parents: HashMap<RecordId, RecordId>,
+    hardcoded_children: HashMap<(RecordId, RecordChildren), Vec<RecordId>>,
 }
 
 impl<T> EspLoaderBuilder<T> {
@@ -27,6 +28,7 @@ impl<T> EspLoaderBuilder<T> {
             files: Slab::new(),
             hardcoded: HashMap::new(),
             hardcoded_parents: HashMap::new(),
+            hardcoded_children: HashMap::new(),
         }
     }
 
@@ -47,6 +49,13 @@ impl<T> EspLoaderBuilder<T> {
 
     pub fn set_hardcoded_parents(&mut self, parents: HashMap<RecordId, RecordId>) {
         self.hardcoded_parents = parents;
+    }
+
+    pub fn set_hardcoded_children(
+        &mut self,
+        children: HashMap<(RecordId, RecordChildren), Vec<RecordId>>,
+    ) {
+        self.hardcoded_children = children;
     }
 
     pub async fn finalize(mut self) -> EspLoader<T>
@@ -148,6 +157,7 @@ impl<T> EspLoaderBuilder<T> {
             cache: RwLock::new(LruCache::new(65_536)),
             hardcoded: self.hardcoded,
             hardcoded_parents: self.hardcoded_parents,
+            hardcoded_children: self.hardcoded_children,
         }
     }
 }
@@ -166,6 +176,7 @@ pub struct EspLoader<T = EspFile<File>> {
     cache: RwLock<LruCache<RecordId, GlobalRecord>>,
     hardcoded: HashMap<RecordId, Record>,
     hardcoded_parents: HashMap<RecordId, RecordId>,
+    hardcoded_children: HashMap<(RecordId, RecordChildren), Vec<RecordId>>,
 }
 
 impl<T> EspLoader<T>
@@ -301,6 +312,16 @@ where
         id: RecordId,
     ) -> Result<Vec<GlobalRecord>, Error> {
         let mut records = Vec::new();
+
+        for id in self
+            .hardcoded_children
+            .get(&(id, kind))
+            .into_iter()
+            .flatten()
+        {
+            let record = self.lookup(None, *id).await?;
+            records.push(record);
+        }
 
         for plugin in &self.plugins {
             // Resolve the parent to local plugin index.

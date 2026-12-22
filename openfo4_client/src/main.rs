@@ -170,6 +170,7 @@ async fn create_game(
     let mut loader = EspLoaderBuilder::new();
     loader.set_hardcoded(hardcoded::load_hardcoded_forms());
     loader.set_hardcoded_parents(hardcoded::load_hardcoded_parents());
+    loader.set_hardcoded_children(hardcoded::hardcoded_children());
 
     let mut sources = Vec::new();
 
