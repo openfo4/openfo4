@@ -38,7 +38,6 @@ use crate::state::level::loader::EntityLoader;
 use crate::state::level::partial::{PartialEntityFlagCounts, PartialEntityFlags};
 use crate::state::level::record::SpawnEntity;
 use crate::state::level::streaming::StreamingManager;
-use crate::state::terrain::TerrainManager;
 use crate::systems::ai::{EnableAiMarker, PackageStack};
 use crate::systems::global::GlobalProperties;
 use crate::systems::scripting::ScriptEntities;
@@ -55,7 +54,6 @@ pub struct Streamer;
 
 pub struct Level {
     events: Arc<SegQueue<Event>>,
-    terrain_manager: TerrainManager,
     loader: Arc<EntityLoader>,
     streaming: StreamingManager,
 }
@@ -71,8 +69,6 @@ impl Level {
         config: config::Streaming,
         db: Arc<dyn SaveDriver>,
     ) -> Self {
-        let terrain_manager = TerrainManager::new(shared.entities.clone());
-
         let events = Arc::new(SegQueue::new());
 
         let state = Arc::new(LoaderState {
@@ -94,7 +90,6 @@ impl Level {
 
         Self {
             events: events.clone(),
-            terrain_manager,
             loader: loader.clone(),
             streaming: StreamingManager::new(state, config, loader),
         }
@@ -118,7 +113,6 @@ impl Level {
 
         self.sync_entities(world, event_bus, script_entities, globals);
 
-        self.terrain_manager.update(world);
         self.streaming.update_frozen_entities(world);
     }
 
@@ -154,7 +148,6 @@ impl Level {
                     entity.instantiate(
                         world,
                         events,
-                        &mut self.terrain_manager,
                         script_entities,
                         root,
                         &self.loader,

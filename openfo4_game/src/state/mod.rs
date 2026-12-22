@@ -44,6 +44,7 @@ use crate::state::hardcoded::PLACED_ACTOR_PLAYER_REF;
 use crate::state::inputs::ActorInputEvent;
 use crate::state::level::Streamer;
 use crate::state::level::partial::PartialEntityFlags;
+use crate::state::terrain::TerrainManager;
 use crate::systems::accel::AccelerationStructure;
 use crate::systems::activation::update_player_looking_at_target;
 use crate::systems::ai::AiSystem;
@@ -94,6 +95,7 @@ pub struct GameState {
     time: Time,
     pool: TaskPoolSet,
     db: Arc<dyn SaveDriver>,
+    terrain: TerrainManager,
 }
 
 impl GameState {
@@ -178,6 +180,13 @@ impl GameState {
             level.loader().clone(),
         );
 
+        let terrain = TerrainManager::new(
+            shared.entities.clone(),
+            loader.clone(),
+            asset_loader.clone(),
+            pool.deferred.clone(),
+        );
+
         Self {
             weather: WeatherSystem::new(loader.clone(), &asset_loader, &shared).await,
             inventory: InventorySystem::new(
@@ -205,6 +214,7 @@ impl GameState {
             time: Time::new(),
             ai,
             db,
+            terrain,
         }
     }
 
@@ -221,6 +231,7 @@ impl GameState {
             self.executor.entities(),
             &self.globals,
         );
+        self.terrain.update(&mut self.world);
         self.ai.run_events(&mut self.world, &mut self.event_bus);
 
         update_time(&mut self.world, Duration::from_secs_f32(1.0 / UPS as f32));
