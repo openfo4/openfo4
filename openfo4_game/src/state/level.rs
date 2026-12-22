@@ -22,10 +22,12 @@ use openfo4_core::ecs::{Entity, World};
 use openfo4_core::events::EventBus;
 use openfo4_core::hierarchy::Children;
 use openfo4_core::record::RecordId;
-use openfo4_esp::{RecordChildren, RecordKind};
+use openfo4_esp::records::NpcBaseFlags;
+use openfo4_esp::{RecordChildren, RecordData, RecordHeaderFlags, RecordKind};
 use openfo4_tasks::TaskPool;
 use openfo4_tracing::trace_span;
 use parking_lot::{Mutex, RwLock};
+use tracing::instrument;
 
 use crate::cell::CellId;
 use crate::components::{BaseObject, EditorLocation, NiTransform, PlacedReference, WorldSpace};
@@ -341,9 +343,11 @@ struct PersistentRecordStore {
     /// Standalone Cell records without a parent Worldspace record.
     interiors: HashSet<RecordId>,
     worldspaces: HashSet<RecordId>,
+    unique_actors: HashMap<RecordId, RecordId>,
 }
 
 impl PersistentRecordStore {
+    #[instrument(name = "PersistentRecordStore::load", skip_all)]
     pub async fn load(loader: &EspLoader) -> Result<Self, esp::Error> {
         let mut cells = Vec::new();
         let mut worldspace_cells = HashSet::new();
@@ -373,12 +377,32 @@ impl PersistentRecordStore {
             interiors.insert(cell.id);
         }
 
+        let actors = Self::load_unique_actors(loader).await?;
+        let mut unique_actors = HashMap::with_capacity(actors.len());
+
         let mut persistent: HashMap<CellKey, Vec<RecordId>> = HashMap::new();
         for (worldspace, is_interior, cell) in cells {
-            for record in loader
+            let mut records = loader
                 .children(RecordChildren::PersistentEntities, cell)
-                .await?
-            {
+                .await?;
+            records.extend(
+                loader
+                    .children(RecordChildren::TemporaryEntities, cell)
+                    .await?,
+            );
+
+            for record in records {
+                if let RecordData::PlacedNpc(npc) = &record.local.data
+                    && let Some(base) = loader.resolve_form(npc.base_npc, record.id)
+                    && actors.contains(&base)
+                {
+                    unique_actors.insert(base, record.id);
+                }
+
+                if !record.local.flags.contains(RecordHeaderFlags::PERSISTENT) {
+                    continue;
+                }
+
                 let Some(position) = record.local.data.position() else {
                     continue;
                 };
@@ -401,11 +425,29 @@ impl PersistentRecordStore {
             }
         }
 
+        unique_actors.shrink_to_fit();
+
         Ok(Self {
             persistent,
             interiors,
             worldspaces,
+            unique_actors,
         })
+    }
+
+    async fn load_unique_actors(esp: &EspLoader) -> Result<HashSet<RecordId>, esp::Error> {
+        let mut actors = HashSet::new();
+        for npc in esp.lookup_all(Some(RecordKind::Npc)).await? {
+            let RecordData::Npc(data) = npc.local.data else {
+                continue;
+            };
+
+            if data.base_stats.flags.contains(NpcBaseFlags::UNIQUE) {
+                actors.insert(npc.id);
+            }
+        }
+
+        Ok(actors)
     }
 }
 
