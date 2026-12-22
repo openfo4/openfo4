@@ -10,14 +10,13 @@ use openfo4_esp::{RecordChildren, RecordData};
 
 use crate::components::Player;
 use crate::state::esp::{self, EspLoader};
-use crate::systems::ai::{ActivePackageId, PackageStack};
 use crate::systems::conditions::{CompiledCondition, ConditionCompiler};
-use crate::systems::global::GlobalProperties;
-use crate::systems::quests::StageId;
+use crate::systems::global::{AliasKey, GlobalProperties};
+use crate::systems::quests::action::{ActionId, Actions};
 use crate::systems::quests::dialogue::{
-    DialogueDescriptor, DialogueQueue, DialogueSound, DialogueTriggers, PlayerDialogue,
-    PlayerDialogueQueue,
+    DialogueDescriptor, DialogueTriggers, PlayerDialogue, PlayerDialogueQueue,
 };
+use crate::systems::quests::{StageId, action};
 use crate::systems::scripting::Executor;
 
 #[derive(Clone, Debug)]
@@ -224,13 +223,15 @@ impl SceneState {
         executor: &mut Executor,
         quest: RecordId,
         globals: &GlobalProperties,
+        actions: &mut Actions,
     ) -> bool {
         for (index, state) in &mut self.active_actions {
             let action = self.info.actions.get(index).unwrap();
-            state.update(action, world, events, executor, quest);
+            state.update(action, world, events, executor, actions, quest);
         }
 
-        self.active_actions.retain(|_, action| !action.is_done());
+        self.active_actions
+            .retain(|_, action| !action.is_done(actions));
 
         if let Some(phase) = self.active_phase {
             let phase = self.info.phases.get(phase).unwrap();
@@ -246,7 +247,7 @@ impl SceneState {
             // Stop all actions that are non-blocking.
             for action_id in &phase.end_actions {
                 if let Some(action) = self.active_actions.remove(*action_id) {
-                    action.stop(world);
+                    action.stop(actions);
                 }
             }
         }
@@ -266,13 +267,21 @@ impl SceneState {
 
             match action {
                 Action::PlayDialogue { actor, topic } => {
-                    let Some(actor) = globals.quests.ref_alias(quest, *actor) else {
+                    let Some(entity) = globals.quests.ref_alias(quest, *actor) else {
                         continue;
                     };
 
-                    let Some(action) =
-                        PlayingDialogue::new(actor.entity(), topic, world, events, executor, quest)
-                    else {
+                    let Some(action) = PlayingDialogue::new(
+                        entity.entity(),
+                        topic,
+                        world,
+                        events,
+                        executor,
+                        quest,
+                        *actor,
+                        actions,
+                        false,
+                    ) else {
                         continue;
                     };
 
@@ -318,16 +327,14 @@ impl SceneState {
                     );
                 }
                 Action::AddPackages { actor, packages } => {
-                    let Some(actor) = globals.quests.ref_alias(quest, *actor) else {
-                        continue;
+                    let alias = AliasKey {
+                        quest,
+                        alias: *actor,
                     };
 
-                    let mut stack = world.get::<&mut PackageStack>(actor.entity()).unwrap();
-                    // The first package has the highest priority.
-                    let id = stack.add(packages.iter().rev().copied());
-
+                    let id = actions.play(alias, action::Action::Package(packages.clone()));
                     self.active_actions
-                        .insert(*action_id, PlayingAction::Package(actor.entity(), id));
+                        .insert(*action_id, PlayingAction::Alias(id));
                 }
             }
         }
@@ -340,7 +347,8 @@ impl SceneState {
 enum PlayingAction {
     Dialogue(PlayingDialogue),
     PlayerDialogue(PlayingPlayerDialogue),
-    Package(Entity, ActivePackageId),
+    /// An action that is attached to an alias.
+    Alias(ActionId),
 }
 
 impl PlayingAction {
@@ -350,11 +358,12 @@ impl PlayingAction {
         world: &mut World,
         events: &mut EventBus,
         executor: &mut Executor,
+        actions: &mut Actions,
         quest: RecordId,
     ) {
         match (self, action) {
             (Self::Dialogue(_), _) => {}
-            (Self::PlayerDialogue(action), Action::PlayerDialogue { actor: _, options }) => {
+            (Self::PlayerDialogue(action), Action::PlayerDialogue { actor, options }) => {
                 match &mut action.state {
                     PlayingPlayerDialogueState::Waiting(selector) => {
                         let Some(index) = selector.get() else {
@@ -368,6 +377,9 @@ impl PlayingAction {
                             events,
                             executor,
                             quest,
+                            *actor,
+                            actions,
+                            true,
                         ) else {
                             action.done = true;
                             return;
@@ -376,7 +388,7 @@ impl PlayingAction {
                         action.state = PlayingPlayerDialogueState::PlayDialogue(dialogue, *index);
                     }
                     PlayingPlayerDialogueState::PlayDialogue(state, index) => {
-                        if state.sounds.iter().any(|sound| !sound.is_done()) {
+                        if state.sounds.iter().any(|sound| !actions.is_done(*sound)) {
                             return;
                         };
 
@@ -392,6 +404,9 @@ impl PlayingAction {
                             events,
                             executor,
                             quest,
+                            *actor,
+                            actions,
+                            false,
                         ) else {
                             action.done = true;
                             return;
@@ -400,7 +415,7 @@ impl PlayingAction {
                         action.state = PlayingPlayerDialogueState::PlayResponse(dialogue);
                     }
                     PlayingPlayerDialogueState::PlayResponse(state) => {
-                        if state.sounds.iter().any(|sound| !sound.is_done()) {
+                        if state.sounds.iter().any(|sound| !actions.is_done(*sound)) {
                             return;
                         };
 
@@ -408,24 +423,23 @@ impl PlayingAction {
                     }
                 }
             }
-            (Self::Package(_, _), _) => {}
+            (Self::Alias(_), _) => {}
             _ => unreachable!(),
         }
     }
 
-    fn is_done(&self) -> bool {
+    fn is_done(&self, actions: &Actions) -> bool {
         match self {
-            Self::Dialogue(action) => action.sounds.iter().all(|sound| sound.is_done()),
+            Self::Dialogue(action) => action.sounds.iter().all(|sound| actions.is_done(*sound)),
             Self::PlayerDialogue(action) => action.done,
-            Self::Package(_, _) => false,
+            Self::Alias(id) => actions.is_done(*id),
         }
     }
 
-    fn stop(&self, world: &mut World) {
+    fn stop(&self, actions: &mut Actions) {
         match self {
-            Self::Package(entity, id) => {
-                let mut stack = world.get::<&mut PackageStack>(*entity).unwrap();
-                stack.remove(*id);
+            Self::Alias(id) => {
+                actions.stop(*id);
             }
             _ => {}
         }
@@ -434,7 +448,7 @@ impl PlayingAction {
 
 #[derive(Clone, Debug)]
 pub struct PlayingDialogue {
-    sounds: Vec<DialogueSound>,
+    sounds: Vec<ActionId>,
 }
 
 impl PlayingDialogue {
@@ -445,23 +459,22 @@ impl PlayingDialogue {
         events: &mut EventBus,
         executor: &mut Executor,
         quest: RecordId,
+        alias: u32,
+        actions: &mut Actions,
+        is_player: bool,
     ) -> Option<Self> {
         let opt = topic.options.iter().find(|opt| {
             opt.condition
                 .eval_entity(executor, world, events, actor, None)
         })?;
 
-        if world.get::<&DialogueQueue>(actor).is_err() {
-            world.insert_one(actor, DialogueQueue::default()).unwrap();
-        }
-
-        let mut queue = world.get::<&mut DialogueQueue>(actor).unwrap();
+        let alias = AliasKey { quest, alias };
 
         let sounds = opt
             .dialogue
             .iter()
             .map(|dialogue| {
-                queue.push(DialogueDescriptor {
+                let desc = DialogueDescriptor {
                     record: dialogue.id,
                     respnum: dialogue.respnum,
                     on_start: DialogueTriggers {
@@ -472,7 +485,15 @@ impl PlayingDialogue {
                         set_quest_stage: opt.set_stage_end.map(|id| (quest, id)),
                         start_scene: opt.start_scene_end,
                     },
-                })
+                };
+
+                let action = if is_player {
+                    action::Action::PlayerDialogue(actor, desc)
+                } else {
+                    action::Action::Dialogue(desc)
+                };
+
+                actions.play(alias, action)
             })
             .collect();
 
