@@ -857,7 +857,7 @@ async fn load_aliases(
     let mut aliases = HashMap::new();
 
     for alias in &quest.aliases.references {
-        let entity = load_reference_alias(esp_loader, entity_loader, quest_id, quest, alias)
+        let entity = load_reference_alias(esp_loader, entity_loader, quest_id, alias)
             .await
             .unwrap();
 
@@ -892,9 +892,8 @@ async fn load_reference_alias(
     esp_loader: &EspLoader,
     loader: &EntityLoader,
     quest_id: RecordId,
-    quest_data: &openfo4_esp::records::Quest,
     alias: &QuestReferenceAlias,
-) -> Result<Option<EntityRef>, AliasLoadError> {
+) -> Result<Option<EntityRef>, ()> {
     // We need to keep AI data so scene-defined AI packages don't
     // get dropped.
     let mut flags = PartialEntityFlags::NONE;
@@ -912,42 +911,15 @@ async fn load_reference_alias(
     if let Some(npc_form) = alias.unique_actor {
         let npc_id = esp_loader.resolve_form(npc_form, quest_id).unwrap();
 
-        let Some(location) = quest_data.location else {
-            return Err(AliasLoadError::NoLocation);
+        let Some(entity) = loader.load_unique_actor(npc_id, flags).await.unwrap() else {
+            tracing::warn!("no reference of unique actor {npc_id} exists");
+            return Ok(None);
         };
 
-        let location_id = esp_loader.resolve_form(location, quest_id).unwrap();
-        let RecordData::Location(location) = esp_loader
-            .lookup(Some(RecordKind::Location), location_id)
-            .await
-            .unwrap()
-            .local
-            .data
-        else {
-            unreachable!();
-        };
-
-        for entry in location.unique_npcs.iter().flatten() {
-            let entry_npc = esp_loader.resolve_form(entry.actor, location_id).unwrap();
-            let entry_ref = esp_loader
-                .resolve_form(entry.reference, location_id)
-                .unwrap();
-
-            if entry_npc == npc_id {
-                let entity = loader.load(entry_ref, flags).await.unwrap();
-                return Ok(Some(entity));
-            }
-        }
-
-        todo!();
+        return Ok(Some(entity));
     }
 
     Ok(None)
-}
-
-#[derive(Clone, Debug)]
-enum AliasLoadError {
-    NoLocation,
 }
 
 #[derive(Clone, Debug, Default)]
