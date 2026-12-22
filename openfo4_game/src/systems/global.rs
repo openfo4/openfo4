@@ -319,6 +319,7 @@ pub enum QuestEvent {
         stage: StageId,
         waker: Event<bool>,
     },
+    UpdateAlias(AliasKey),
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
@@ -369,6 +370,14 @@ impl AliasData {
             Self::Location(v) => *v = None,
         }
     }
+
+    pub fn iter_refs(&self) -> impl Iterator<Item = &EntityRef> {
+        match self {
+            Self::Ref(v) => AliasDataRefsIters::Option(v.as_ref()),
+            Self::RefCollection(v) => AliasDataRefsIters::Slice(v.iter()),
+            Self::Location(_) => AliasDataRefsIters::Option(None),
+        }
+    }
 }
 
 #[derive(Copy, Clone, Debug, Default)]
@@ -385,4 +394,20 @@ pub struct ActorBaseInfo {
     ///
     /// Only valid while holding a [`World`].
     pub actors: HashSet<Entity>,
+}
+
+enum AliasDataRefsIters<'a> {
+    Option(Option<&'a EntityRef>),
+    Slice(std::slice::Iter<'a, EntityRef>),
+}
+
+impl<'a> Iterator for AliasDataRefsIters<'a> {
+    type Item = &'a EntityRef;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        match self {
+            Self::Option(v) => v.take(),
+            Self::Slice(v) => v.next(),
+        }
+    }
 }

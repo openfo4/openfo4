@@ -1,3 +1,4 @@
+mod action;
 pub mod dialogue;
 mod loader;
 mod scene;
@@ -25,6 +26,7 @@ use crate::state::level::loader::{EntityLoader, EntityRef};
 use crate::state::level::partial::PartialEntityFlags;
 use crate::systems::conditions::ConditionCompiler;
 use crate::systems::global::{self, Alias, AliasData, AliasKey, GlobalProperties, QuestEvent};
+use crate::systems::quests::action::Actions;
 use crate::systems::quests::loader::QuestLoader;
 use crate::systems::quests::scene::{DialogueTopicAction, SceneState};
 use crate::systems::scripting::invocations::{
@@ -47,6 +49,7 @@ pub struct QuestManager {
     wakers: Wakers,
     quests_loading: HashMap<RecordId, Task<()>>,
     deferred_actions: HashMap<RecordId, Vec<QuestAction>>,
+    actions: Actions,
 }
 
 impl QuestManager {
@@ -75,6 +78,7 @@ impl QuestManager {
             wakers: Wakers::default(),
             quests_loading: HashMap::new(),
             deferred_actions: HashMap::new(),
+            actions: Actions::default(),
         }
     }
 
@@ -269,6 +273,9 @@ impl QuestManager {
                     debug_assert!(!self.quests_loading.contains_key(&quest_id));
                     self.quests_loading.insert(quest_id, task);
                 }
+                QuestEvent::UpdateAlias(key) => {
+                    self.actions.update_alias(world, globals, key);
+                }
             }
         }
 
@@ -450,6 +457,25 @@ impl QuestManager {
                                 Alias {
                                     is_optional: alias.is_optional,
                                     data: AliasData::Ref(Some(entity)),
+                                },
+                            );
+                        }
+
+                        for (id, alias) in &quest.aliases {
+                            let key = AliasKey {
+                                quest: *quest_id,
+                                alias: *id,
+                            };
+
+                            if global_aliases.contains_key(&key) {
+                                continue;
+                            }
+
+                            global_aliases.insert(
+                                key,
+                                Alias {
+                                    is_optional: alias.is_optional,
+                                    data: AliasData::Ref(None),
                                 },
                             );
                         }
@@ -694,7 +720,14 @@ impl QuestManager {
                     continue;
                 }
 
-                let is_done = scene.advance(world, events, executor, *quest_id, globals);
+                let is_done = scene.advance(
+                    world,
+                    events,
+                    executor,
+                    *quest_id,
+                    globals,
+                    &mut self.actions,
+                );
                 if is_done {
                     tracing::debug!("scene {scene_id} of quest {quest_id} is done");
                     scene.is_playing = false;
@@ -711,6 +744,8 @@ impl QuestManager {
         for (quest, stage) in set_stages {
             self.set_quest_stage(quest, stage);
         }
+
+        self.actions.update(world, globals);
     }
 
     pub fn get_scene(&self, scene: RecordId) -> Option<&SceneState> {
@@ -907,7 +942,7 @@ async fn load_reference_alias(
         todo!();
     }
 
-    todo!("TODO: {:?}", alias)
+    Ok(None)
 }
 
 #[derive(Clone, Debug)]

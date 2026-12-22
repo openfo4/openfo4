@@ -1,6 +1,7 @@
 use openfo4_script::engine::Engine;
 use openfo4_script::runtime::{Caller, Error};
 
+use crate::systems::global::QuestEvent;
 use crate::systems::scripting::EngineExt;
 use crate::systems::scripting::state::State;
 
@@ -34,14 +35,21 @@ fn apply_to_ref(
 /// ```
 fn clear(caller: Caller<'_, State>, self_ptr: Object) -> Result<(), Error> {
     let alias = caller.data().objects.get_by_addr(self_ptr).unwrap();
-    let alias = alias.data().alias().unwrap();
+    let key = alias.data().alias().unwrap();
 
     let mut aliases = caller.data().globals.quests.aliases.lock();
-    let alias = aliases.get_mut(alias).unwrap();
+    let alias = aliases.get_mut(key).unwrap();
 
     if !alias.is_optional {
         return Err(Error::msg("cannot clear non-optional alias"));
     }
+
+    caller
+        .data()
+        .globals
+        .quests
+        .events
+        .push(QuestEvent::UpdateAlias(*key));
 
     let ref_ = alias.data.as_mut_ref().unwrap();
     *ref_ = None;
@@ -54,11 +62,32 @@ fn clear(caller: Caller<'_, State>, self_ptr: Object) -> Result<(), Error> {
 /// Function ForceRefTo(ObjectReference akNewRef) native
 /// ```
 async fn force_ref_to(
-    _caller: Caller<'_, State>,
-    _self_ptr: Object,
-    _new_ref: Object,
+    caller: Caller<'_, State>,
+    self_ptr: Object,
+    new_ref: Object,
 ) -> Result<(), Error> {
-    todo!()
+    if new_ref.is_null() {
+        return clear(caller, self_ptr);
+    }
+
+    let alias = caller.data().objects.get_by_addr(self_ptr).unwrap();
+    let key = alias.data().alias().unwrap();
+
+    let entity = caller.data().entity(new_ref).await?;
+
+    let mut aliases = caller.data().globals.quests.aliases.lock();
+    let alias = aliases.get_mut(key).unwrap();
+
+    caller
+        .data()
+        .globals
+        .quests
+        .events
+        .push(QuestEvent::UpdateAlias(*key));
+
+    let ref_ = alias.data.as_mut_ref().unwrap();
+    *ref_ = Some(entity);
+    Ok(())
 }
 
 /// `GetReference`
