@@ -10,7 +10,7 @@ use openfo4_core::path::DataPath;
 use openfo4_core::record::{ModuleId, RecordId};
 use openfo4_esp::bstr::BString;
 use openfo4_esp::records::{ActorValueInfo, Cell, PlacedNpc};
-use openfo4_esp::{FormId, Record, RecordData, RecordHeaderFlags};
+use openfo4_esp::{FormId, Record, RecordChildren, RecordData, RecordHeaderFlags};
 
 use crate::components::WorldSpace;
 
@@ -149,7 +149,7 @@ pub fn load_hardcoded_forms() -> HashMap<RecordId, Record> {
             PLACED_ACTOR_PLAYER_REF.form,
             Record {
                 id: PLACED_ACTOR_PLAYER_REF.form,
-                flags: RecordHeaderFlags::empty(),
+                flags: RecordHeaderFlags::PERSISTENT,
                 data: RecordData::PlacedNpc(PlacedNpc {
                     id: Some(BString::new(b"PlayerRef".to_vec())),
                     virtual_machine_adapter: None,
@@ -185,6 +185,15 @@ pub fn load_hardcoded_parents() -> HashMap<RecordId, RecordId> {
     [(PLACED_ACTOR_PLAYER_REF, PLAYER_REF_HOLDING_CELL)]
         .into_iter()
         .collect()
+}
+
+pub fn hardcoded_children() -> HashMap<(RecordId, RecordChildren), Vec<RecordId>> {
+    [(
+        (PLAYER_REF_HOLDING_CELL, RecordChildren::PersistentEntities),
+        vec![PLACED_ACTOR_PLAYER_REF],
+    )]
+    .into_iter()
+    .collect()
 }
 
 /// Returns the cumulative XP required to reach the given level.
