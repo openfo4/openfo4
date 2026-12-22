@@ -16,7 +16,6 @@ use crate::assets::audio::FileAudioSource;
 use crate::components::{ActorMarker, ActorProperties, DeadActor};
 use crate::systems::ActivationEvent;
 use crate::systems::global::GlobalProperties;
-use crate::systems::quests::scene::PlayingDialogue;
 use crate::systems::quests::{QuestManager, StageId};
 use crate::systems::scripting::Executor;
 
@@ -141,8 +140,9 @@ pub fn play_actor_dialogue(
                 Ok(source) => source,
                 Err(err) => {
                     tracing::error!(
-                        "skipping playback of {}, failed to load audio: {}",
+                        "skipping playback of {} {}, failed to load audio: {}",
                         diag.descriptor.record,
+                        diag.descriptor.respnum,
                         err
                     );
                     continue;
@@ -204,10 +204,12 @@ pub fn initiate_player_npc_interactions(
         }
     }
 
-    for (actor, quest, topic) in topics {
-        // Run until completion.
-        PlayingDialogue::new(actor, &topic, world, events, executor, quest);
-    }
+    //     for (actor, quest, topic) in topics {
+    //        // Run until completion.
+    //         PlayingDialogue::new(
+    //             actor, &topic, world, events, executor, quest, actor, actions,
+    //         );
+    //     }
 }
 
 #[derive(Debug)]
