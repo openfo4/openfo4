@@ -129,7 +129,7 @@ impl ConditionCompiler {
 
         let engine = self.loader.engine();
         engine.register(&module).await;
-        let object = self.loader.instantiate_default(&name).await;
+        let object = self.loader.instantiate_default(&name).await.unwrap();
 
         let scripts = self.loader.objects().get_by_id(object.id()).unwrap();
         let script = scripts.get(&name).unwrap();

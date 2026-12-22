@@ -5,6 +5,7 @@ use hashbrown::{HashMap, HashSet};
 use openfo4_core::record::RecordId;
 use openfo4_esp::vmad::{Script, Value};
 use openfo4_esp::{FormId, RecordData, RecordKind};
+use openfo4_script::compiler;
 use openfo4_script::compiler::resources::{TypeId, TypeInfo};
 use openfo4_script::engine::{Engine, Instance};
 use openfo4_script::runtime::ObjectAddr;
@@ -24,6 +25,8 @@ use crate::systems::scripting::{COMPILER_OPTIONS, ScriptInstance};
 pub enum Error {
     #[error("could not resolve record {0}")]
     RecordNotFound(RecordId),
+    #[error(transparent)]
+    Compile(#[from] compiler::Error),
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
@@ -91,8 +94,12 @@ where
     }
 
     /// Instantiate a new default object of the given `class` without setting any of the fields.
-    pub async fn instantiate_default(&self, class: &str) -> ScriptObject {
-        let instance = self.cache.get_or_compile(&self.engine, class).await;
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`Error`] when the given `class` fails to compile.
+    pub async fn instantiate_default(&self, class: &str) -> Result<ScriptObject, Error> {
+        let instance = self.cache.get_or_compile(&self.engine, class).await?;
         let id = self.engine.get_type(class).unwrap().id();
 
         let object = self.engine.object_pool().insert(id);
@@ -105,7 +112,7 @@ where
         let id = self
             .objects
             .insert(&self.engine, vec![instance], None, ObjectData::None);
-        ScriptObject(Arc::new(ScriptObjectInner { base: None, id }))
+        Ok(ScriptObject(Arc::new(ScriptObjectInner { base: None, id })))
     }
 
     /// Loads the script object attached to a record.
@@ -639,14 +646,18 @@ pub struct CompilationCache {
 }
 
 impl CompilationCache {
-    async fn get_or_compile(&self, engine: &Engine, class: &str) -> Instance {
+    async fn get_or_compile(
+        &self,
+        engine: &Engine,
+        class: &str,
+    ) -> Result<Instance, compiler::Error> {
         {
             if let Some(instance) = self.classes.lock().get(class) {
-                return instance.clone();
+                return Ok(instance.clone());
             }
         }
 
-        let instance = engine.compile(class, &COMPILER_OPTIONS).await.unwrap();
+        let instance = engine.compile(class, &COMPILER_OPTIONS).await?;
 
         let mut instances = self.classes.lock();
 
@@ -656,7 +667,7 @@ impl CompilationCache {
         // compilations.
         instances.insert(class.to_owned(), instance.clone());
 
-        instance
+        Ok(instance)
     }
 }
 
@@ -895,14 +906,36 @@ async fn load_record(
         record_script_name(&record.local.data).unwrap()
     };
 
-    let instance = compiled_classes
+    let Ok(instance) = compiled_classes
         .get_or_compile(engine, base_class_name)
-        .await;
+        .await
+        .inspect_err(|err| {
+            let id = record.id;
+            tracing::error!("failed to compile base class {base_class_name} for {id}: {err}");
+        })
+    else {
+        return None;
+    };
+
     let base_class = engine.get_type(base_class_name).unwrap();
     let builder = engine.object_pool().insert(base_class.id());
 
     'outer: for script in record_scripts.into_iter().flat_map(|v| v) {
-        let instance = compiled_classes.get_or_compile(engine, &script.name).await;
+        // We will skip any attached scripts that fail to compile.
+        // There are some referenced scripts in the game do not exist
+        // and therefore will fail to compile.
+        let Ok(instance) = compiled_classes
+            .get_or_compile(engine, &script.name)
+            .await
+            .inspect_err(|err| {
+                let id = record.id;
+                let name = &script.name;
+                tracing::error!("failed to compile script class {name} for {id}: {err}");
+            })
+        else {
+            continue;
+        };
+
         let layout = engine.get_type(&script.name).unwrap();
         let builder = engine.object_pool().insert(layout.id());
 
@@ -959,9 +992,18 @@ async fn load_record(
         let mut scripts = HashMap::new();
 
         let base_class_name = alias.ty.script_name();
-        let instance = compiled_classes
+        let Ok(instance) = compiled_classes
             .get_or_compile(engine, base_class_name)
-            .await;
+            .await
+            .inspect_err(|err| {
+                let id = record.id;
+                tracing::error!(
+                    "failed to compile alias script class {base_class_name} for {id}: {err}"
+                );
+            })
+        else {
+            continue;
+        };
         let layout = engine.get_type(base_class_name).unwrap();
         let builder = engine.object_pool().insert(layout.id());
 
@@ -976,7 +1018,18 @@ async fn load_record(
         );
 
         for script in alias.scripts.into_iter() {
-            let instance = compiled_classes.get_or_compile(engine, &script.name).await;
+            let Ok(instance) = compiled_classes
+                .get_or_compile(engine, &script.name)
+                .await
+                .inspect_err(|err| {
+                    let id = record.id;
+                    let name = &script.name;
+                    tracing::error!("failed to compile alias script class {name} for {id}: {err}");
+                })
+            else {
+                continue;
+            };
+
             let layout = engine.get_type(&script.name).unwrap();
             let builder = engine.object_pool().insert(layout.id());
 
@@ -1277,7 +1330,10 @@ mod tests {
             _kind: RecordInstantiationKind,
             compiled_classes: &CompilationCache,
         ) -> Option<LoadedRecord> {
-            let instance = compiled_classes.get_or_compile(engine, "MyClass").await;
+            let instance = compiled_classes
+                .get_or_compile(engine, "MyClass")
+                .await
+                .unwrap();
             let ty = engine.get_type("MyClass").unwrap();
 
             let builder = engine.object_pool().insert(ty.id());
