@@ -10,8 +10,10 @@ use openfo4_core::transform::ConvertCoordinateSystem;
 use openfo4_script::engine::Engine;
 use openfo4_script::runtime::{Caller, Error};
 
+use crate::cell::CellId;
 use crate::components::{
-    BaseObject, Disabled, ObjectBounds, ObjectLockLevel, ObjectProperties, TriggerBox, WorldSpace,
+    BaseObject, Disabled, NiTransform, ObjectBounds, ObjectLockLevel, ObjectProperties, TriggerBox,
+    WorldSpace,
 };
 use crate::state::level::TransientEntityId;
 use crate::state::level::loader::SpawnEntityInfo;
@@ -1450,8 +1452,25 @@ fn get_open_state(_caller: Caller<'_, State>, _self_ptr: Object) -> Result<i32, 
 /// ```text
 /// Cell Function() native
 /// ```
-fn get_parent_cell(_caller: Caller<'_, State>, _self_ptr: Object) -> Result<Object, Error> {
-    todo!()
+async fn get_parent_cell(caller: Caller<'_, State>, self_ptr: Object) -> Result<Object, Error> {
+    let entity = caller.data().entity(self_ptr).await?;
+
+    let (ws, transform) = {
+        let world = caller.data().world().await;
+        (
+            *world.get::<&WorldSpace>(entity.entity()).unwrap(),
+            *world.get::<&Transform>(entity.entity()).unwrap(),
+        )
+    };
+
+    let cell = CellId::from(NiTransform::from(transform));
+    let Some(cell) = caller.data().entity_loader.cell(ws, cell) else {
+        return Ok(Object::NULL);
+    };
+
+    let scripts = caller.data().get_or_create_record(cell).await?;
+    let cell = scripts.get("Cell").map(|s| s.get().object.addr());
+    return Ok(cell.unwrap_or(Object::NULL));
 }
 
 /// `GetPositionX`

@@ -1,4 +1,5 @@
 use glam::{IVec2, UVec2, Vec2};
+use openfo4_esp::records::Grid;
 
 use crate::components::NiTransform;
 
@@ -74,5 +75,11 @@ impl From<Vec2> for CellId {
         };
 
         Self(IVec2 { x, y })
+    }
+}
+
+impl From<Grid> for CellId {
+    fn from(grid: Grid) -> Self {
+        Self::new(grid.x, grid.y)
     }
 }

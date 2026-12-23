@@ -344,6 +344,7 @@ struct PersistentRecordStore {
     interiors: HashSet<RecordId>,
     worldspaces: HashSet<RecordId>,
     unique_actors: HashMap<RecordId, RecordId>,
+    cells: HashMap<CellKey, RecordId>,
 }
 
 impl PersistentRecordStore {
@@ -351,6 +352,7 @@ impl PersistentRecordStore {
     pub async fn load(loader: &EspLoader) -> Result<Self, esp::Error> {
         let mut cells = Vec::new();
         let mut worldspace_cells = HashSet::new();
+        let mut cell_ids = HashMap::new();
 
         let mut worldspaces = HashSet::new();
         for worldspace in loader.lookup_all(Some(RecordKind::Worldspace)).await? {
@@ -360,6 +362,18 @@ impl PersistentRecordStore {
             {
                 cells.push((worldspace.id, false, cell.id));
                 worldspace_cells.insert(cell.id);
+
+                if let RecordData::Cell(data) = cell.local.data
+                    && let Some(grid) = data.grid
+                {
+                    cell_ids.insert(
+                        CellKey {
+                            worldspace: worldspace.id,
+                            cell: CellId::from(grid),
+                        },
+                        cell.id,
+                    );
+                }
             }
 
             worldspaces.insert(worldspace.id);
@@ -371,6 +385,18 @@ impl PersistentRecordStore {
             // those have already been queued.
             if worldspace_cells.contains(&cell.id) {
                 continue;
+            }
+
+            if let RecordData::Cell(data) = cell.local.data
+                && let Some(grid) = data.grid
+            {
+                cell_ids.insert(
+                    CellKey {
+                        worldspace: cell.id,
+                        cell: CellId::default(),
+                    },
+                    cell.id,
+                );
             }
 
             cells.push((cell.id, true, cell.id));
@@ -432,6 +458,7 @@ impl PersistentRecordStore {
             interiors,
             worldspaces,
             unique_actors,
+            cells: cell_ids,
         })
     }
 
