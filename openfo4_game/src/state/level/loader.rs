@@ -16,7 +16,8 @@ use crate::state::level::data_ext::RecordDataExt;
 use crate::state::level::partial::PartialEntityFlags;
 use crate::state::level::record::SpawnEntity;
 use crate::state::level::{
-    EntityState, Event, LoadContext, LoaderState, PartialEntityFlagCounts, TransientEntityId,
+    CellKey, EntityState, Event, LoadContext, LoaderState, PartialEntityFlagCounts,
+    TransientEntityId,
 };
 
 #[derive(Debug)]
@@ -143,6 +144,24 @@ impl EntityLoader {
         };
 
         self.load(*id, flags).await.map(Some)
+    }
+
+    /// Returns the ID of the [`Cell`] record for the given cell in worldspace.
+    ///
+    /// [`Cell`]: openfo4_esp::Cell
+    pub fn cell(&self, worldspace: WorldSpace, cell: CellId) -> Option<RecordId> {
+        if worldspace.is_interior {
+            return Some(worldspace.record);
+        }
+
+        self.state
+            .persistent
+            .cells
+            .get(&CellKey {
+                worldspace: worldspace.record,
+                cell,
+            })
+            .copied()
     }
 
     /// Loads the entity with the given id.
