@@ -16,7 +16,7 @@ use openfo4_core::path::DataPathBuf;
 use openfo4_core::record::{ModuleId, RecordId};
 use openfo4_core_pipeline::entities::Entities;
 use openfo4_esp::records::Cell;
-use openfo4_esp::{FormId, Record, RecordData, RecordHeaderFlags};
+use openfo4_esp::{FormId, Record, RecordChildren, RecordData, RecordHeaderFlags};
 use openfo4_game::TaskPoolSet;
 use openfo4_game::config::Config;
 use openfo4_game::loader::FileLoader;
@@ -47,11 +47,24 @@ impl TestRunnerBuilder {
     where
         T: Into<RecordData>,
     {
-        let id = self.add_record(data);
-        let cell = self
+        let cell = *self
             .cell
             .get_or_insert_with(|| self.esp.insert(Cell::default()));
-        self.esp.parents.insert(id, *cell);
+        self.add_record_with_parent(data, cell, RecordChildren::TemporaryEntities)
+    }
+
+    pub fn add_record_with_parent<T>(
+        &mut self,
+        data: T,
+        parent: RecordId,
+        ty: RecordChildren,
+    ) -> RecordId
+    where
+        T: Into<RecordData>,
+    {
+        let id = self.add_record(data);
+        self.esp.parents.insert(id, parent);
+        self.esp.children.entry((parent, ty)).or_default().push(id);
         id
     }
 
@@ -213,6 +226,7 @@ const MODULE_ID: ModuleId = ModuleId(NonZeroU32::MIN);
 struct StaticEspLoaderBuilder {
     records: HashMap<RecordId, Record>,
     parents: HashMap<RecordId, RecordId>,
+    children: HashMap<(RecordId, RecordChildren), Vec<RecordId>>,
     next_id: u32,
 }
 
@@ -240,6 +254,7 @@ impl StaticEspLoaderBuilder {
         let mut builder = EspLoaderBuilder::new();
         builder.set_hardcoded(self.records);
         builder.set_hardcoded_parents(self.parents);
+        builder.set_hardcoded_children(self.children);
         Arc::new(block_on(builder.finalize()))
     }
 }
