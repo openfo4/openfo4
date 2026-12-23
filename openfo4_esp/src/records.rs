@@ -4204,7 +4204,7 @@ pub struct PlacedHazard {
     pub position: Option<PositionRotation>,
 }
 
-#[derive(Clone, Debug, Record)]
+#[derive(Clone, Debug, Record, Default)]
 pub struct Worldspace {
     #[record("EDID")]
     pub id: BString,

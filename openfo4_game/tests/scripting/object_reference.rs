@@ -1,5 +1,6 @@
+use openfo4_esp::RecordChildren;
 use openfo4_esp::records::misc_object::MiscObject;
-use openfo4_esp::records::{Array, Keyword, PlacedObject, PositionRotation};
+use openfo4_esp::records::{Array, Cell, Keyword, PlacedObject, PositionRotation, Worldspace};
 use openfo4_game::systems::scripting::invocations::Value;
 
 use crate::runner::{DefaultExt, TestRunner};
@@ -330,3 +331,43 @@ fn object_reference_reset_keyword_null() {
 //     runner.call_assert(&refr, "GetLinkedRef", [Value::Object(keyword)], linked1);
 //     runner.call_assert(&refr, "GetLinkedRef", [Value::Null], linked2);
 // }
+
+#[test]
+fn object_reference_get_worldspace_exterior() {
+    let mut builder = TestRunner::builder();
+
+    let worldspace = builder.add_record(Worldspace::default());
+    let cell = builder.add_record_with_parent(Cell::default(), worldspace, RecordChildren::Cells);
+    let item = builder.add_record(MiscObject::default());
+    let refr = builder.add_record_with_parent(
+        PlacedObject::default_with(|obj| {
+            obj.base_object = item.form;
+        }),
+        cell,
+        RecordChildren::TemporaryEntities,
+    );
+
+    let mut runner = builder.build();
+
+    let refr = runner.load(refr);
+    let worldspace = runner.load(worldspace);
+    let worldspace = runner.script(&worldspace, "WorldSpace");
+
+    runner.call_assert(&refr, "GetWorldSpace", [], worldspace);
+}
+
+#[test]
+fn object_reference_get_worldspace_interior() {
+    let mut builder = TestRunner::builder();
+
+    let item = builder.add_record(MiscObject::default());
+    let refr = builder.add_reference_record(PlacedObject::default_with(|obj| {
+        obj.base_object = item.form;
+    }));
+
+    let mut runner = builder.build();
+
+    let refr = runner.load(refr);
+
+    runner.call_assert(&refr, "GetWorldSpace", [], Value::Null);
+}

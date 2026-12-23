@@ -1746,8 +1746,22 @@ async fn get_width(caller: Caller<'_, State>, self_ptr: Object) -> Result<f32, E
 /// ```text
 /// WorldSpace Function() native
 /// ```
-fn get_world_space(_caller: Caller<'_, State>, _self_ptr: Object) -> Result<Object, Error> {
-    todo!()
+async fn get_world_space(caller: Caller<'_, State>, self_ptr: Object) -> Result<Object, Error> {
+    let entity = caller.data().entity(self_ptr).await?;
+
+    let ws = {
+        let world = caller.data().world().await;
+        *world.get::<&WorldSpace>(entity.entity()).unwrap()
+    };
+
+    // The object may be in an interior cell, in which case it will not be
+    // in a worldspace. The "WorldSpace" script will not exist on interior cells.
+    let scripts = caller.data().get_or_create_record(ws.record).await?;
+    let Some(script) = scripts.get("WorldSpace") else {
+        return Ok(Object::NULL);
+    };
+
+    Ok(script.get().object.addr())
 }
 
 /// `HasActorRefOwner`
