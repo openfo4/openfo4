@@ -1,6 +1,8 @@
 use openfo4_esp::RecordChildren;
 use openfo4_esp::records::misc_object::MiscObject;
-use openfo4_esp::records::{Array, Cell, Keyword, PlacedObject, PositionRotation, Worldspace};
+use openfo4_esp::records::{
+    Array, Cell, Grid, Keyword, PlacedObject, PositionRotation, Worldspace,
+};
 use openfo4_game::systems::scripting::invocations::Value;
 
 use crate::runner::{DefaultExt, TestRunner};
@@ -370,4 +372,57 @@ fn object_reference_get_worldspace_interior() {
     let refr = runner.load(refr);
 
     runner.call_assert(&refr, "GetWorldSpace", [], Value::Null);
+}
+
+#[test]
+fn object_reference_get_parent_cell_exterior() {
+    let mut builder = TestRunner::builder();
+
+    let worldspace = builder.add_record(Worldspace::default());
+    let cell = builder.add_record_with_parent(
+        Cell::default_with(|cell| {
+            cell.grid = Some(Grid::default());
+        }),
+        worldspace,
+        RecordChildren::Cells,
+    );
+    let item = builder.add_record(MiscObject::default());
+    let refr = builder.add_record_with_parent(
+        PlacedObject::default_with(|obj| {
+            obj.base_object = item.form;
+        }),
+        cell,
+        RecordChildren::TemporaryEntities,
+    );
+
+    let mut runner = builder.build();
+
+    let refr = runner.load(refr);
+    let cell = runner.load(cell);
+    let cell = runner.script(&cell, "Cell");
+
+    runner.call_assert(&refr, "GetParentCell", [], cell);
+}
+
+#[test]
+fn object_reference_get_parent_cell_interior() {
+    let mut builder = TestRunner::builder();
+
+    let cell = builder.add_record(Cell::default());
+    let item = builder.add_record(MiscObject::default());
+    let refr = builder.add_record_with_parent(
+        PlacedObject::default_with(|obj| {
+            obj.base_object = item.form;
+        }),
+        cell,
+        RecordChildren::TemporaryEntities,
+    );
+
+    let mut runner = builder.build();
+
+    let refr = runner.load(refr);
+    let cell = runner.load(cell);
+    let cell = runner.script(&cell, "Cell");
+
+    runner.call_assert(&refr, "GetParentCell", [], cell);
 }

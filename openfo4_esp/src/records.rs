@@ -3608,7 +3608,7 @@ bitflags! {
 
 impl_decode_bitflags!(CellFlags: u16);
 
-#[derive(Copy, Clone, Debug, BinaryStruct)]
+#[derive(Copy, Clone, Debug, Default, BinaryStruct)]
 pub struct Grid {
     pub x: i32,
     pub y: i32,
@@ -3616,7 +3616,7 @@ pub struct Grid {
 }
 
 bitflags! {
-    #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+    #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash)]
     pub struct GridFlags: u32 {
         const FORCE_HIDE_LAND_QUAD1 = 0x1;
         const FORCE_HIDE_LAND_QUAD2 = 0x2;
