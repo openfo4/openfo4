@@ -4824,7 +4824,7 @@ pub struct QuestAliasFindMatchingReferenceNearAlias {
     pub r#type: i32,
 }
 
-#[derive(Clone, Debug, Record)]
+#[derive(Clone, Debug, Default, Record)]
 #[record(ordered)]
 pub struct QuestLocationAlias {
     #[record("ALLS")]
@@ -6006,7 +6006,7 @@ pub struct EncounterZone {
     pub id: Option<BString>,
 }
 
-#[derive(Clone, Debug, Record)]
+#[derive(Clone, Debug, Default, Record)]
 pub struct Location {
     #[record("EDID")]
     pub id: Option<BString>,
