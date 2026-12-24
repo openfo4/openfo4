@@ -4855,7 +4855,7 @@ pub struct QuestLocationAlias {
 #[record(ordered)]
 pub struct QuestAliasLocationAliasReference {
     #[record("ALFA")]
-    pub alias: i32,
+    pub alias: u32,
     #[record("KNAM")]
     pub keyword: Option<FormId>,
     #[record("ALRT")]
