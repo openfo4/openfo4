@@ -11,7 +11,7 @@ use thiserror::Error;
 use crate::state::esp::{self, EspLoader};
 use crate::systems::conditions::ConditionCompiler;
 use crate::systems::quests::scene::{DialogueTopicAction, SceneInfo, SceneState};
-use crate::systems::quests::{AliasState, Quest, QuestAction, QuestStage, QuestState};
+use crate::systems::quests::{AliasKind, AliasState, Quest, QuestAction, QuestStage, QuestState};
 use crate::systems::scripting::loader::ScriptLoader;
 
 #[derive(Debug, Error)]
@@ -94,6 +94,7 @@ impl QuestLoader {
                 AliasState {
                     script: None,
                     is_optional: alias.flags.contains(QuestAliasFlags::OPTIONAL),
+                    kind: AliasKind::Reference,
                 },
             );
         }
@@ -104,6 +105,7 @@ impl QuestLoader {
                 AliasState {
                     script: None,
                     is_optional: true,
+                    kind: AliasKind::Reference,
                 },
             );
         }
@@ -114,6 +116,7 @@ impl QuestLoader {
                 AliasState {
                     script: None,
                     is_optional: alias.flags.contains(QuestAliasFlags::OPTIONAL),
+                    kind: AliasKind::Location,
                 },
             );
         }

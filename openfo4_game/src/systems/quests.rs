@@ -1,4 +1,5 @@
 mod action;
+mod alias;
 pub mod dialogue;
 mod loader;
 mod scene;
@@ -15,18 +16,17 @@ use openfo4_audio::AudioManager;
 use openfo4_core::ecs::{Entity, World};
 use openfo4_core::events::EventBus;
 use openfo4_core::record::RecordId;
-use openfo4_esp::records::{QuestAliasFlags, QuestReferenceAlias};
 use openfo4_esp::{RecordData, RecordKind};
 use openfo4_tasks::{Task, TaskPool};
 use openfo4_tracing::trace_span;
 
 use crate::events::quest::{StartQuestScene, StopQuestScene};
 use crate::state::esp::EspLoader;
-use crate::state::level::loader::{EntityLoader, EntityRef};
-use crate::state::level::partial::PartialEntityFlags;
+use crate::state::level::loader::EntityLoader;
 use crate::systems::conditions::ConditionCompiler;
 use crate::systems::global::{self, Alias, AliasData, AliasKey, GlobalProperties, QuestEvent};
 use crate::systems::quests::action::Actions;
+use crate::systems::quests::alias::InitQuestAliases;
 use crate::systems::quests::loader::QuestLoader;
 use crate::systems::quests::scene::{DialogueTopicAction, SceneState};
 use crate::systems::scripting::invocations::{
@@ -422,7 +422,12 @@ impl QuestManager {
                                 unreachable!();
                             };
 
-                            load_aliases(&esp_loader, id, data, &entity_loader).await
+                            InitQuestAliases::load(&esp_loader, &entity_loader, id, &data.aliases)
+                                .await
+                                .inspect_err(|err| {
+                                    tracing::error!("failed to load aliases for quest {id}: {err}");
+                                })
+                                .unwrap()
                         });
 
                         quest.state = QuestState::Starting(QuestStarting::Load(task));
@@ -433,7 +438,7 @@ impl QuestManager {
                         };
 
                         let mut global_aliases = globals.quests.aliases.lock();
-                        for (id, entity) in aliases {
+                        for (id, entity) in aliases.references {
                             let Some(alias) = quest.aliases.get(&id) else {
                                 continue;
                             };
@@ -461,6 +466,23 @@ impl QuestManager {
                             );
                         }
 
+                        for (id, location) in aliases.locations {
+                            let Some(alias) = quest.aliases.get(&id) else {
+                                continue;
+                            };
+
+                            global_aliases.insert(
+                                AliasKey {
+                                    quest: *quest_id,
+                                    alias: id,
+                                },
+                                Alias {
+                                    is_optional: alias.is_optional,
+                                    data: AliasData::Location(Some(location)),
+                                },
+                            );
+                        }
+
                         for (id, alias) in &quest.aliases {
                             let key = AliasKey {
                                 quest: *quest_id,
@@ -471,11 +493,16 @@ impl QuestManager {
                                 continue;
                             }
 
+                            let data = match alias.kind {
+                                AliasKind::Location => AliasData::Location(None),
+                                AliasKind::Reference => AliasData::Ref(None),
+                            };
+
                             global_aliases.insert(
                                 key,
                                 Alias {
                                     is_optional: alias.is_optional,
-                                    data: AliasData::Ref(None),
+                                    data,
                                 },
                             );
                         }
@@ -808,7 +835,7 @@ pub enum QuestState {
 #[derive(Debug)]
 pub enum QuestStarting {
     /// The quest is loading some data before being started.
-    Load(Task<HashMap<u32, EntityRef>>),
+    Load(Task<InitQuestAliases>),
     /// `OnAliasInit` is being called on all aliases.
     AliasInit(Vec<Invocation>),
     /// `OnQuestInit` is being called on the quest.
@@ -847,85 +874,11 @@ pub struct QuestStage {
     pub fragment_functions: HashSet<String>,
 }
 
-#[tracing::instrument(skip_all)]
-async fn load_aliases(
-    esp_loader: &EspLoader,
-    quest_id: RecordId,
-    quest: &openfo4_esp::records::Quest,
-    entity_loader: &EntityLoader,
-) -> HashMap<u32, EntityRef> {
-    let mut aliases = HashMap::new();
-
-    for alias in &quest.aliases.references {
-        let entity = load_reference_alias(esp_loader, entity_loader, quest_id, alias)
-            .await
-            .unwrap();
-
-        if !alias.flags.contains(QuestAliasFlags::OPTIONAL) && entity.is_none() {
-            todo!("alias was not optional, but didn't resolve");
-        }
-
-        if let Some(entity) = entity {
-            tracing::debug!(
-                "alias {} for quest {:?} bound to entity {:?}",
-                alias.id,
-                quest_id,
-                entity.entity()
-            );
-
-            aliases.insert(alias.id, entity);
-        }
-    }
-
-    for _alias in &quest.aliases.locations {
-        todo!("TODO: location alias");
-    }
-
-    for _alias in &quest.aliases.ref_collections {
-        todo!("TODO: ref coll alias");
-    }
-
-    aliases
-}
-
-async fn load_reference_alias(
-    esp_loader: &EspLoader,
-    loader: &EntityLoader,
-    quest_id: RecordId,
-    alias: &QuestReferenceAlias,
-) -> Result<Option<EntityRef>, ()> {
-    // We need to keep AI data so scene-defined AI packages don't
-    // get dropped.
-    let mut flags = PartialEntityFlags::NONE;
-    flags.ai = true;
-
-    if let Some(form) = alias.forced_reference {
-        let id = esp_loader.resolve_form(form, quest_id).unwrap();
-        let entity = loader.load(id, flags).await.unwrap();
-        return Ok(Some(entity));
-    }
-
-    // A unique actor is a reference to a NPC record.
-    // In this case the Quest record must have a Location and that
-    // location links the NPC record to a PlacedActor record.
-    if let Some(npc_form) = alias.unique_actor {
-        let npc_id = esp_loader.resolve_form(npc_form, quest_id).unwrap();
-
-        let Some(entity) = loader.load_unique_actor(npc_id, flags).await.unwrap() else {
-            tracing::warn!("no reference of unique actor {npc_id} exists");
-            return Ok(None);
-        };
-
-        return Ok(Some(entity));
-    }
-
-    Ok(None)
-}
-
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 struct AliasState {
     is_optional: bool,
     script: Option<ScriptObject>,
+    kind: AliasKind,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -940,4 +893,11 @@ struct Wakers {
     on_quest_start: HashMap<RecordId, Vec<event_listener::Event<bool>>>,
     on_quest_stop: HashMap<RecordId, Vec<event_listener::Event>>,
     on_quest_set_stage: HashMap<(RecordId, StageId), Vec<event_listener::Event<bool>>>,
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+enum AliasKind {
+    Location,
+    /// Reference or reference collection.
+    Reference,
 }
