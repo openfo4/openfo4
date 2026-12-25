@@ -25,6 +25,7 @@ use openfo4_audio::AudioManager;
 use openfo4_common::components::Transform;
 use openfo4_core::ecs::{Entity, World};
 use openfo4_core::events::EventBus;
+use openfo4_core::record::RecordId;
 use openfo4_physics::PhysicsPipeline;
 use openfo4_tracing::trace_span;
 use parking_lot::Mutex;
@@ -402,5 +403,15 @@ impl GameState {
     pub async fn save(&mut self) {
         self.level.save_all(&self.world);
         self.db.commit();
+    }
+
+    /// Forcefully set the active weather.
+    ///
+    /// When `instant` is `true` no transition will happen and the new weather will be set
+    /// instantly. The [`RecordId`] must refer to a [`Weather`] record.
+    ///
+    /// [`Weather`]: openfo4_esp::Weather
+    pub fn set_weather(&mut self, weather: RecordId, instant: bool) {
+        self.weather.force_weather_to = Some((weather, instant));
     }
 }

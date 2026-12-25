@@ -118,6 +118,34 @@ fn execute_command(cmd: &str, game: &mut GameState) -> Option<String> {
                 Err(err) => Some(format!("cannot center on cell {cell}: {err}")),
             }
         }
+        "ForceWeather" | "fw" => {
+            let Some(weather) = tokens.get(1).copied() else {
+                return Some("missing weather".to_owned());
+            };
+
+            let weather = match weather.parse() {
+                Ok(id) => id,
+                Err(err) => return Some(format!("invalid weather id: {}", err)),
+            };
+
+            game.set_weather(weather, true);
+
+            None
+        }
+        "SetWeather" | "sw" => {
+            let Some(weather) = tokens.get(1).copied() else {
+                return Some("missing weather".to_owned());
+            };
+
+            let weather = match weather.parse() {
+                Ok(id) => id,
+                Err(err) => return Some(format!("invalid weather id: {}", err)),
+            };
+
+            game.set_weather(weather, false);
+
+            None
+        }
         v => Some(format!("unknown command: {}", v)),
     }
 }
