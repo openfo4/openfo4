@@ -70,6 +70,26 @@ impl EntityLoader {
         return Ok(entity);
     }
 
+    /// Spawn a new instance of the `base` object at the editor location of another object `at`.
+    ///
+    /// The given [`transform`] and [`worldspace`] values will be overwritten.
+    ///
+    /// [`transform`]: SpawnEntityInfo::transform
+    /// [`worldspace`]: SpawnEntityInfo::worldspace
+    pub async fn spawn_at_editor_location(
+        &self,
+        base: RecordId,
+        at: RecordId,
+        mut info: SpawnEntityInfo,
+    ) -> Result<EntityRef, ()> {
+        let at_rec = self.state.esp_loader.lookup(None, at).await.unwrap();
+
+        info.transform = Transform::from(NiTransform::from(at_rec.local.data.position().unwrap()));
+        info.worldspace = self.state.worldspace(at).unwrap();
+
+        self.spawn(base, info).await
+    }
+
     /// Returns the entity of the given [`RecordId`].
     ///
     /// When the entity is not spawned yet, it will be spawned before this function returns. The
@@ -124,6 +144,7 @@ impl EntityLoader {
             entity,
             flags: PartialEntityFlags::default(),
             state: self.state.clone(),
+            record: state.record,
         })))
     }
 
@@ -227,6 +248,7 @@ impl EntityLoader {
                     entity,
                     flags,
                     state: Arc::clone(&self.state),
+                    record: state.record,
                 })));
             }
 
@@ -310,6 +332,7 @@ impl EntityLoader {
                     entity,
                     flags,
                     state: Arc::clone(&self.state),
+                    record: state.record,
                 }))
             },
             move || {
@@ -331,6 +354,12 @@ impl EntityRef {
     pub fn entity(&self) -> Entity {
         self.0.entity
     }
+
+    /// Returns the [`RecordId`] of this placed reference. Only works for editor placed references,
+    /// runtime references return `None`.
+    pub fn record(&self) -> Option<RecordId> {
+        self.0.record
+    }
 }
 
 #[derive(Debug)]
@@ -339,6 +368,7 @@ pub struct EntityRefInner {
     entity: Entity,
     flags: PartialEntityFlags,
     state: Arc<LoaderState>,
+    record: Option<RecordId>,
 }
 
 impl Drop for EntityRefInner {
