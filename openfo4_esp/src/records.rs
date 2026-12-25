@@ -3331,7 +3331,7 @@ pub struct WeatherFogDistance {
 #[derive(Copy, Clone, Debug, BinaryStruct)]
 pub struct WeatherData {
     pub wind_speed: u8,
-    _unknown0: u8,
+    _unknown0: [u8; 2],
     pub trans_delta: u8,
     pub sun_glare: u8,
     pub sun_damage: u8,

@@ -6,7 +6,7 @@ use openfo4_core::ecs::World;
 const TIMESCALE: f32 = 20.0;
 
 /// The ingame time.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub struct GameTime(Duration);
 
 impl GameTime {
@@ -32,6 +32,11 @@ impl GameTime {
         assert!(hour < 24);
         self.0 -= Duration::from_hours(self.hour());
         self.0 += Duration::from_hours(hour.into());
+    }
+
+    /// Returns the amount of time elapsed since the `earlier` time.
+    pub fn saturating_duration_since(&self, earlier: GameTime) -> Duration {
+        self.0.saturating_sub(earlier.0)
     }
 }
 
