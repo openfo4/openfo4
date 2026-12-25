@@ -1,11 +1,12 @@
 use hashbrown::HashSet;
 use openfo4_core::record::RecordId;
 use openfo4_esp::RecordData;
-use openfo4_esp::records::NpcBaseFlags;
+use openfo4_esp::records::{NpcBaseFlags, WeatherFlags};
 
 use crate::components::Sex;
 use crate::state::esp::{EspLoader, GlobalRecord};
 use crate::systems::global::AliasKey;
+use crate::systems::weather::WeatherClassification;
 
 #[derive(Clone, Debug)]
 pub enum ObjectData {
@@ -14,6 +15,7 @@ pub enum ObjectData {
     ActorBase(ActorBase),
     Item(Item),
     Alias(AliasKey),
+    Weather(Weather),
 }
 
 impl ObjectData {
@@ -46,6 +48,13 @@ impl ObjectData {
             _ => None,
         }
     }
+
+    pub fn weather(&self) -> Option<&Weather> {
+        match self {
+            Self::Weather(weather) => Some(weather),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -71,6 +80,11 @@ pub struct ActorBase {
 pub struct Item {
     pub form: Form,
     pub weight: f32,
+}
+
+#[derive(Clone, Debug)]
+pub struct Weather {
+    pub class: WeatherClassification,
 }
 
 pub fn load_record_object_data(esp_loader: &EspLoader, record: &GlobalRecord) -> ObjectData {
@@ -240,6 +254,21 @@ pub fn load_record_object_data(esp_loader: &EspLoader, record: &GlobalRecord) ->
             },
             weight: data.data.weight,
         }),
+        RecordData::Weather(data) => {
+            let class = if data.data.flags.contains(WeatherFlags::PLEASANT) {
+                WeatherClassification::Pleasant
+            } else if data.data.flags.contains(WeatherFlags::CLOUDY) {
+                WeatherClassification::Cloudy
+            } else if data.data.flags.contains(WeatherFlags::RAINY) {
+                WeatherClassification::Rainy
+            } else if data.data.flags.contains(WeatherFlags::SNOW) {
+                WeatherClassification::Snowy
+            } else {
+                WeatherClassification::None
+            };
+
+            ObjectData::Weather(Weather { class })
+        }
         _ => ObjectData::None,
     }
 }

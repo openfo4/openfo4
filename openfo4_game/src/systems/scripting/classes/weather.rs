@@ -1,6 +1,9 @@
+use std::sync::atomic::Ordering;
+
 use openfo4_script::engine::Engine;
 use openfo4_script::runtime::{Caller, Error};
 
+use crate::systems::global::WeatherEvent;
 use crate::systems::scripting::EngineExt;
 use crate::systems::scripting::classes::Object;
 use crate::systems::scripting::state::State;
@@ -42,12 +45,17 @@ fn find_weather(_caller: Caller<'_, State>, _aui_type: i32) -> Result<Object, Er
 /// ```text
 /// Function ForceActive(bool abOverride=false) native
 /// ```
-fn force_active(
-    _caller: Caller<'_, State>,
-    _self_ptr: Object,
-    _ab_override: bool,
-) -> Result<(), Error> {
-    todo!()
+fn force_active(caller: Caller<'_, State>, self_ptr: Object, override_: bool) {
+    let id = caller.data().record(self_ptr);
+
+    let state = &caller.data().globals.weather;
+    if override_ {
+        state.fixed.store(true, Ordering::Relaxed);
+    }
+
+    state
+        .events
+        .push(WeatherEvent::SetWeather { id, instant: true });
 }
 
 /// `GetClassification`
@@ -55,8 +63,9 @@ fn force_active(
 /// ```text
 /// int Function GetClassification() native
 /// ```
-fn get_classification(_caller: Caller<'_, State>, _self_ptr: Object) -> Result<i32, Error> {
-    todo!()
+fn get_classification(caller: Caller<'_, State>, self_ptr: Object) -> i32 {
+    let weather = caller.data().objects.get_by_addr(self_ptr).unwrap();
+    weather.data().weather().unwrap().class as i32
 }
 
 /// `GetCurrentWeather`
@@ -64,8 +73,17 @@ fn get_classification(_caller: Caller<'_, State>, _self_ptr: Object) -> Result<i
 /// ```text
 /// Weather Function GetCurrentWeather() native global
 /// ```
-fn get_current_weather(_caller: Caller<'_, State>) -> Result<Object, Error> {
-    todo!()
+async fn get_current_weather(caller: Caller<'_, State>) -> Result<Object, Error> {
+    let id = { *caller.data().globals.weather.active.lock() };
+    let Some(id) = id else {
+        return Ok(Object::NULL);
+    };
+
+    let script = caller
+        .data()
+        .get_or_create_record_class(id, "Weather")
+        .await?;
+    Ok(script.get().object.addr())
 }
 
 /// `GetCurrentWeatherTransition`
@@ -73,8 +91,10 @@ fn get_current_weather(_caller: Caller<'_, State>) -> Result<Object, Error> {
 /// ```text
 /// float Function GetCurrentWeatherTransition() native global
 /// ```
-fn get_current_weather_transition(_caller: Caller<'_, State>) -> Result<f32, Error> {
-    todo!()
+fn get_current_weather_transition(caller: Caller<'_, State>) -> f32 {
+    let transition = { *caller.data().globals.weather.transition.lock() };
+    // Returns 1.0 if no transition is active.
+    transition.map(|trans| trans.progress).unwrap_or(1.0)
 }
 
 /// `GetOutgoingWeather`
@@ -82,8 +102,17 @@ fn get_current_weather_transition(_caller: Caller<'_, State>) -> Result<f32, Err
 /// ```text
 /// Weather Function GetOutgoingWeather() native global
 /// ```
-fn get_outgoing_weather(_caller: Caller<'_, State>) -> Result<Object, Error> {
-    todo!()
+async fn get_outgoing_weather(caller: Caller<'_, State>) -> Result<Object, Error> {
+    let transition = { *caller.data().globals.weather.transition.lock() };
+    let Some(transition) = transition else {
+        return Ok(Object::NULL);
+    };
+
+    let script = caller
+        .data()
+        .get_or_create_record_class(transition.outgoing_weather, "Weather")
+        .await?;
+    Ok(script.get().object.addr())
 }
 
 /// `GetSkyMode`
@@ -100,8 +129,13 @@ fn get_sky_mode(_caller: Caller<'_, State>) -> Result<i32, Error> {
 /// ```text
 /// Function ReleaseOverride() native global
 /// ```
-fn release_override(_caller: Caller<'_, State>) -> Result<(), Error> {
-    todo!()
+fn release_override(caller: Caller<'_, State>) {
+    caller
+        .data()
+        .globals
+        .weather
+        .fixed
+        .store(false, Ordering::Relaxed);
 }
 
 /// `SetActive`
@@ -109,11 +143,15 @@ fn release_override(_caller: Caller<'_, State>) -> Result<(), Error> {
 /// ```text
 /// Function SetActive(bool abOverride=false, bool abAccelerate=false) native
 /// ```
-fn set_active(
-    _caller: Caller<'_, State>,
-    _self_ptr: Object,
-    _ab_override: bool,
-    _ab_accelerate: bool,
-) -> Result<(), Error> {
-    todo!()
+fn set_active(caller: Caller<'_, State>, self_ptr: Object, override_: bool, _accelerate: bool) {
+    let id = caller.data().record(self_ptr);
+
+    let state = &caller.data().globals.weather;
+    if override_ {
+        state.fixed.store(true, Ordering::Relaxed);
+    }
+
+    state
+        .events
+        .push(WeatherEvent::SetWeather { id, instant: false });
 }

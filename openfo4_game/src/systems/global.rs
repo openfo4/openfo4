@@ -1,4 +1,5 @@
 use std::iter::FusedIterator;
+use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
 use crossbeam::queue::SegQueue;
@@ -31,6 +32,7 @@ pub struct GlobalProperties {
     pub voice_types: HashMap<RecordId, Lowercase<String>>,
     pub quests: QuestSystemState,
     pub actor_base: Mutex<HashMap<RecordId, ActorBaseInfo>>,
+    pub weather: WeatherSystemState,
 }
 
 /// Set of game rules.
@@ -410,4 +412,27 @@ impl<'a> Iterator for AliasDataRefsIters<'a> {
             Self::Slice(v) => v.next(),
         }
     }
+}
+
+#[derive(Debug, Default)]
+pub struct WeatherSystemState {
+    /// The currently active weather.
+    pub active: Mutex<Option<RecordId>>,
+    pub transition: Mutex<Option<WeatherTransition>>,
+    /// Whether the current weather is fixed, i.e. no automatic transitions from it will happen.
+    pub fixed: AtomicBool,
+    pub events: SegQueue<WeatherEvent>,
+}
+
+#[derive(Copy, Clone, Debug)]
+pub struct WeatherTransition {
+    /// The weather that is being phased out.
+    pub outgoing_weather: RecordId,
+    /// Progress where 0 is the old weather fully, 1 is the new weather fully.
+    pub progress: f32,
+}
+
+#[derive(Clone, Debug)]
+pub enum WeatherEvent {
+    SetWeather { id: RecordId, instant: bool },
 }

@@ -30,6 +30,7 @@ use crate::state::esp::{self, EspLoader};
 use crate::state::hardcoded::{
     DIRECTIONAL_LIGHT_ILLUMINANCE_FACTOR, PATH_SKY_ATMOSPHERE, PATH_SKY_CLOUDS,
 };
+use crate::systems::global::{GlobalProperties, WeatherEvent};
 use crate::systems::time::GameTime;
 
 // The clear weather image space uses a sunlight scale of 4.5 for the day sun.
@@ -46,7 +47,6 @@ pub struct WeatherSystem {
     /// Current worldspace that the player is in.
     cur_worldspace: Option<WorldSpace>,
     load_sun: Option<Task<Option<MipImage>>>,
-    pub force_weather_to: Option<(RecordId, bool)>,
 }
 
 impl WeatherSystem {
@@ -110,7 +110,6 @@ impl WeatherSystem {
             cloud_offsets: [Vec2::ZERO; 32],
             cur_worldspace: None,
             load_sun: None,
-            force_weather_to: None,
         }
     }
 
@@ -119,6 +118,7 @@ impl WeatherSystem {
         world: &mut World,
         pool: &TaskPool,
         loader: &AssetLoader,
+        globals: &GlobalProperties,
         delta: Duration,
     ) {
         let Some(time) = world
@@ -181,23 +181,28 @@ impl WeatherSystem {
         }
 
         let mut weather_changed = false;
-        if let Some((new_weather, instant)) = self.force_weather_to.take()
-            && let Some(index) = climate.weathers.iter().position(|w| w.id == new_weather)
-            && climate.active_weather != Some(index)
-        {
-            if let Some(src_weather) = climate.active_weather
-                && !instant
-            {
-                climate.transition = Some(Transition {
-                    src_weather,
-                    start: time,
-                });
-            } else {
-                climate.transition = None;
-            }
+        while let Some(event) = globals.weather.events.pop() {
+            match event {
+                WeatherEvent::SetWeather { id, instant } => {
+                    if let Some(index) = climate.weathers.iter().position(|w| w.id == id)
+                        && climate.active_weather != Some(index)
+                    {
+                        if let Some(src_weather) = climate.active_weather
+                            && !instant
+                        {
+                            climate.transition = Some(Transition {
+                                src_weather,
+                                start: time,
+                            });
+                        } else {
+                            climate.transition = None;
+                        }
 
-            weather_changed = true;
-            climate.active_weather = Some(index);
+                        weather_changed = true;
+                        climate.active_weather = Some(index);
+                    }
+                }
+            }
         }
 
         let active_weather = *climate.active_weather.get_or_insert_with(|| {
@@ -977,7 +982,7 @@ pub enum WeatherClassification {
     None = -1,
     Pleasant = 0,
     Cloudy = 1,
-    Raiy = 2,
+    Rainy = 2,
     Snowy = 3,
 }
 
