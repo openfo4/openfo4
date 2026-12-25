@@ -53,7 +53,9 @@ use crate::systems::animation_sync::{bounce_animation_events, update_animation_p
 use crate::systems::conditions::ConditionCompiler;
 use crate::systems::controller::{InputControllerMask, apply_player_movements};
 use crate::systems::door::DoorSystem;
-use crate::systems::global::{Difficulty, GameRules, GameSettings, GlobalProperties, PlayTime};
+use crate::systems::global::{
+    Difficulty, GameRules, GameSettings, GlobalProperties, PlayTime, WeatherEvent,
+};
 use crate::systems::hierarchy::TransformHierarchyCache;
 use crate::systems::inventory::InventorySystem;
 use crate::systems::movement::apply_movement;
@@ -130,6 +132,7 @@ impl GameState {
             voice_types: globals::load_voice_types(&loader).await,
             quests: Default::default(),
             actor_base: Default::default(),
+            weather: Default::default(),
         });
 
         let executor = ExecutorBuilder::new(
@@ -240,6 +243,7 @@ impl GameState {
             &mut self.world,
             &self.pool.deferred,
             &self.asset_loader,
+            &self.globals,
             self.interval.timestep(),
         );
 
@@ -412,6 +416,9 @@ impl GameState {
     ///
     /// [`Weather`]: openfo4_esp::Weather
     pub fn set_weather(&mut self, weather: RecordId, instant: bool) {
-        self.weather.force_weather_to = Some((weather, instant));
+        self.globals.weather.events.push(WeatherEvent::SetWeather {
+            id: weather,
+            instant,
+        });
     }
 }
