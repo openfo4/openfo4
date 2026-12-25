@@ -467,7 +467,7 @@ fn lower_condition(translator: &mut Translator, condition: &Condition) -> Value 
             let rhs = match condition.function {
                 ConditionFunction::IsPleasant => WeatherClassification::Pleasant,
                 ConditionFunction::IsCloudy => WeatherClassification::Cloudy,
-                ConditionFunction::IsRaining => WeatherClassification::Raiy,
+                ConditionFunction::IsRaining => WeatherClassification::Rainy,
                 ConditionFunction::IsSnowing => WeatherClassification::Snowy,
                 _ => unreachable!(),
             };
