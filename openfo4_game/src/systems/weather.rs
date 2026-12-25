@@ -6,6 +6,7 @@ use hashbrown::{HashMap, HashSet};
 use openfo4_asset::AssetLoader;
 use openfo4_common::color::{LinearRgb, Rgb};
 use openfo4_common::components::{AmbientLight, Color, DirectionalLight, Transform};
+use openfo4_common::utils::DurationExt;
 use openfo4_common::utils::vec_ext::VecExt;
 use openfo4_core::ecs::{Entity, World};
 use openfo4_core::path::DataPathBuf;
@@ -45,6 +46,7 @@ pub struct WeatherSystem {
     /// Current worldspace that the player is in.
     cur_worldspace: Option<WorldSpace>,
     load_sun: Option<Task<Option<MipImage>>>,
+    pub force_weather_to: Option<(RecordId, bool)>,
 }
 
 impl WeatherSystem {
@@ -108,6 +110,7 @@ impl WeatherSystem {
             cloud_offsets: [Vec2::ZERO; 32],
             cur_worldspace: None,
             load_sun: None,
+            force_weather_to: None,
         }
     }
 
@@ -178,15 +181,62 @@ impl WeatherSystem {
         }
 
         let mut weather_changed = false;
+        if let Some((new_weather, instant)) = self.force_weather_to.take()
+            && let Some(index) = climate.weathers.iter().position(|w| w.id == new_weather)
+            && climate.active_weather != Some(index)
+        {
+            if let Some(src_weather) = climate.active_weather
+                && !instant
+            {
+                climate.transition = Some(Transition {
+                    src_weather,
+                    start: time,
+                });
+            } else {
+                climate.transition = None;
+            }
+
+            weather_changed = true;
+            climate.active_weather = Some(index);
+        }
+
         let active_weather = *climate.active_weather.get_or_insert_with(|| {
             weather_changed = true;
             0
         });
 
-        let weather = &climate.weathers[active_weather];
+        let (params, weather) = match climate.transition {
+            Some(transition) => {
+                let src_weather = &climate.weathers[transition.src_weather];
+                let dst_weather = &climate.weathers[active_weather];
 
-        let Some(params) = weather.get_interpolated(&time) else {
-            return;
+                let elapsed = time.saturating_duration_since(transition.start);
+                let progress = elapsed
+                    .div_duration_f32(dst_weather.transition_time)
+                    .clamp(0.0, 1.0);
+
+                if elapsed >= dst_weather.transition_time {
+                    climate.transition = None;
+                }
+
+                let (Some(src_params), Some(dst_params)) = (
+                    src_weather.get_interpolated(&time),
+                    dst_weather.get_interpolated(&time),
+                ) else {
+                    return;
+                };
+
+                (src_params.interpolate(&dst_params, progress), dst_weather)
+            }
+            None => {
+                let weather = &climate.weathers[active_weather];
+
+                let Some(params) = weather.get_interpolated(&time) else {
+                    return;
+                };
+
+                (params, weather)
+            }
         };
 
         let sun_position = compute_sun_position(&time);
@@ -259,14 +309,24 @@ struct WorldspaceClimate {
     sun: Option<DataPathBuf>,
     weathers: Vec<Weather>,
     active_weather: Option<usize>,
+    transition: Option<Transition>,
+}
+
+#[derive(Copy, Clone, Debug)]
+struct Transition {
+    src_weather: usize,
+    start: GameTime,
 }
 
 #[derive(Clone, Debug)]
 struct Weather {
+    id: RecordId,
     params: Vec<WeatherParams>,
     phases: Vec<WeatherPhase>,
     clouds: [Option<MipImage>; 32],
     cloud_speed: [Vec2; 32],
+    /// Time needed to transition to this weather in game time.
+    transition_time: Duration,
 }
 
 impl Weather {
@@ -789,11 +849,16 @@ async fn load_worldspace_weather_props(
             }
         }
 
+        let transition_time =
+            Duration::from_hours_f32((weather.data.trans_delta as f32 / 255.0) * 3.0);
+
         weathers.push(Weather {
+            id: weather_id,
             params,
             phases,
             clouds,
             cloud_speed,
+            transition_time,
         });
     }
 
@@ -801,6 +866,7 @@ async fn load_worldspace_weather_props(
         sun,
         weathers,
         active_weather: None,
+        transition: None,
     }
 }
 
