@@ -1,14 +1,16 @@
 use hashbrown::{HashMap, HashSet};
+use openfo4_common::components::Transform;
 use openfo4_core::record::RecordId;
 use openfo4_esp::records::{
-    QuestAliasFlags, QuestAliases, QuestLocationAlias, QuestReferenceAlias,
+    CreateQuestAliasRefKind, QuestAliasFlags, QuestAliases, QuestLocationAlias, QuestReferenceAlias,
 };
 use openfo4_esp::{RecordData, RecordKind};
 use thiserror::Error;
 use tracing::instrument;
 
+use crate::components::WorldSpace;
 use crate::state::esp::{self, EspLoader};
-use crate::state::level::loader::{EntityLoader, EntityRef};
+use crate::state::level::loader::{EntityLoader, EntityRef, SpawnEntityInfo};
 use crate::state::level::partial::PartialEntityFlags;
 
 #[derive(Debug, Error)]
@@ -35,8 +37,7 @@ impl InitQuestAliases {
         quest: RecordId,
         aliases: &QuestAliases,
     ) -> Result<Self, Error> {
-        let mut locations = HashMap::new();
-        let mut references = HashMap::new();
+        let mut values = Self::default();
 
         for alias in &aliases.locations {
             let data = load_location_alias(esp, quest, alias).await?;
@@ -45,25 +46,22 @@ impl InitQuestAliases {
             }
 
             if let Some(data) = data {
-                locations.insert(alias.id, data);
+                values.locations.insert(alias.id, data);
             }
         }
 
         for alias in &aliases.references {
-            let data = load_reference_alias(esp, loader, quest, alias, &locations).await?;
+            let data = load_reference_alias(esp, loader, quest, alias, &values).await?;
             if data.is_none() && !alias.flags.contains(QuestAliasFlags::OPTIONAL) {
                 return Err(Error::NoAliasResoved(alias.id));
             }
 
             if let Some(data) = data {
-                references.insert(alias.id, data);
+                values.references.insert(alias.id, data);
             }
         }
 
-        Ok(Self {
-            locations,
-            references,
-        })
+        Ok(values)
     }
 }
 
@@ -77,7 +75,7 @@ async fn load_location_alias(
         return Ok(Some(id));
     }
 
-    todo!("{quest:?} {alias:?}")
+    Ok(None)
 }
 
 async fn load_reference_alias(
@@ -85,7 +83,7 @@ async fn load_reference_alias(
     loader: &EntityLoader,
     quest_id: RecordId,
     alias: &QuestReferenceAlias,
-    locations: &HashMap<u32, RecordId>,
+    aliases: &InitQuestAliases,
 ) -> Result<Option<EntityRef>, Error> {
     // We need to keep AI data so scene-defined AI packages don't
     // get dropped.
@@ -113,7 +111,7 @@ async fn load_reference_alias(
     }
 
     if let Some(loc) = &alias.location_alias_reference
-        && let Some(id) = locations.get(&loc.alias)
+        && let Some(id) = aliases.locations.get(&loc.alias)
     {
         let ref_type = esp_loader.resolve_form(loc.ref_type, *id).unwrap();
 
@@ -152,6 +150,42 @@ async fn load_reference_alias(
         }
 
         return Ok(None);
+    }
+
+    if let Some(data) = &alias.create_reference_to_object {
+        let base = esp_loader.resolve_form(data.object, quest_id).unwrap();
+
+        let Some(at) = aliases
+            .references
+            .get(&u32::from(data.alias.alias))
+            .and_then(|a| a.record())
+        else {
+            return Ok(None);
+        };
+
+        match data.alias.kind {
+            CreateQuestAliasRefKind::At => {}
+            CreateQuestAliasRefKind::In => {
+                todo!();
+            }
+        }
+
+        let entity = loader
+            .spawn_at_editor_location(
+                base,
+                at,
+                SpawnEntityInfo {
+                    disabled: alias.flags.contains(QuestAliasFlags::INITIALLY_DISABLED),
+                    persistent: false,
+                    flags,
+                    transform: Transform::IDENTITY,
+                    worldspace: WorldSpace::NONE,
+                },
+            )
+            .await
+            .unwrap();
+
+        return Ok(Some(entity));
     }
 
     Ok(None)

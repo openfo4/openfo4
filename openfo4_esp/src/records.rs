@@ -4801,9 +4801,24 @@ pub struct QuestAliasCreateReferenceToObject {
     #[record("ALCO")]
     pub object: FormId,
     #[record("ALCA")]
-    pub alias: i16,
+    pub alias: CreateQuestAliasRef,
     #[record("ALCL")]
     pub level: Option<QuestAliasLevel>,
+}
+
+#[derive(Copy, Clone, Debug, BinaryStruct)]
+pub struct CreateQuestAliasRef {
+    pub alias: u16,
+    pub kind: CreateQuestAliasRefKind,
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, BinaryStruct)]
+#[primitive(u8)]
+pub enum CreateQuestAliasRefKind {
+    /// At the position of the referenced alias.
+    At = 0x00,
+    /// Inside the container of the referenced alias.
+    In = 0x80,
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, BinaryStruct)]
