@@ -106,6 +106,13 @@ pub struct WorldSpace {
     pub is_interior: bool,
 }
 
+impl WorldSpace {
+    pub(crate) const NONE: Self = Self {
+        record: RecordId::DANGLING,
+        is_interior: false,
+    };
+}
+
 /// Marker for all actor entities (including player).
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct ActorMarker;
