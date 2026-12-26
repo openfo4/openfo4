@@ -6,7 +6,7 @@ use openfo4_core::events::EventBus;
 use openfo4_physics::components::ColliderShape;
 use slab::Slab;
 
-use crate::components::{MovementState, Player};
+use crate::components::{ActorFurniture, MovementState, Player};
 use crate::state::actions::Action;
 use crate::state::anim_starter::AnimationSystem;
 use crate::state::inputs::ActorInputEvent;
@@ -14,7 +14,8 @@ use crate::state::npc::ActorMovementSpeeds;
 use crate::systems::movement::{MovementDirection, MovementSpeed};
 use crate::systems::scripting::Executor;
 use crate::systems::{
-    FacingDirection, GunFireRequest, GunReloadRequest, PlayerControlState, WeaponDrawRequest,
+    ActivationEvent, FacingDirection, GunFireRequest, GunReloadRequest, PlayerControlState,
+    WeaponDrawRequest,
 };
 
 pub fn handle_inputs(
@@ -37,15 +38,37 @@ pub fn handle_inputs(
         Land,
     }
 
-    for (entity, mut transform, mut facing_dir, mut state) in world
+    for (entity, mut transform, mut facing_dir, mut state, furniture) in world
         .query::<(
             Entity,
             &mut Transform,
             &mut FacingDirection,
             &mut PlayerControlState,
+            Option<&ActorFurniture>,
         )>()
         .iter()
     {
+        // Exit the furniture when we start moving.
+        // Trigger an activation on the furniture to exit.
+        if let Some(furniture) = furniture.as_ref()
+            && matches!(
+                input,
+                ActorInputEvent::Move {
+                    direction: _,
+                    speed: _
+                }
+            )
+        {
+            events.send(ActivationEvent {
+                actor: entity,
+                target: furniture.furniture,
+            });
+        }
+
+        if furniture.is_some() {
+            continue;
+        }
+
         match input {
             ActorInputEvent::Move { direction, speed } => {
                 state.move_direction += direction.to_vec3() * speed;
@@ -111,7 +134,7 @@ pub fn handle_inputs(
             DeferredAction::Land => Action::Land,
         };
 
-        animation.send_action(world, entity, anim_action, executor, events);
+        animation.send_action(world, entity, None, anim_action, executor, events);
 
         let Ok(mut state) = world.get::<&mut PlayerControlState>(entity) else {
             continue;

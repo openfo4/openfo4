@@ -53,6 +53,7 @@ use crate::systems::animation_sync::{bounce_animation_events, update_animation_p
 use crate::systems::conditions::ConditionCompiler;
 use crate::systems::controller::{InputControllerMask, apply_player_movements};
 use crate::systems::door::DoorSystem;
+use crate::systems::furniture::{handle_furniture_activations, start_furniture_animation_events};
 use crate::systems::global::{
     Difficulty, GameRules, GameSettings, GlobalProperties, PlayTime, WeatherEvent,
 };
@@ -287,8 +288,18 @@ impl GameState {
             &mut self.event_bus,
             &mut self.executor,
         );
+
+        handle_furniture_activations(&mut self.world, &mut self.event_bus);
+
         update_actor_animation_graphs(&mut self.world, &self.asset_loader, &self.pool.deferred);
         update_animation_parameters(&mut self.world);
+
+        start_furniture_animation_events(
+            &mut self.world,
+            &mut self.event_bus,
+            &self.animation,
+            &mut self.executor,
+        );
 
         drive_animations(&self.world, &mut self.event_bus, &self.pool.compute);
 

@@ -187,7 +187,7 @@ pub fn apply_movement(
     }
 
     for (entity, action) in anim_events {
-        anim.send_action(world, entity, action, executor, events);
+        anim.send_action(world, entity, None, action, executor, events);
     }
 
     buffer.run_on(world);
