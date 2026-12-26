@@ -1,6 +1,7 @@
 use openfo4_esp_derive::{BinaryStruct, ConditionFunction};
 
 use crate::fields::{FieldMap, Read};
+use crate::records::furniture::FurnitureEntryTypeFlags2;
 use crate::{BString, FormError, FormId, Text};
 
 #[derive(Clone, Debug, Default)]
@@ -604,7 +605,7 @@ pub enum ConditionFunction {
     #[tag(438)]
     HasKey { key: FormId },
     #[tag(439)]
-    IsFurnitureEntryType { base_object: FormId },
+    IsFurnitureEntryType(FurnitureEntryTypeFlags2),
     #[tag(444)]
     GetInCurrentLocationFormList { list: FormId },
     #[tag(445)]
@@ -859,7 +860,7 @@ pub enum ConditionFunction {
     #[tag(636)]
     HasTwoHandedWeaponEquipped,
     #[tag(637)]
-    IsFurnitureExittype(FormId),
+    IsFurnitureExitType(FurnitureEntryTypeFlags2),
     #[tag(638)]
     IsInFrientStateWithPlayer,
     #[tag(639)]
@@ -1176,5 +1177,11 @@ impl ConditionParameter for BString {
                 "CIS missing to decode ZString for ConditionData".to_owned(),
             )),
         }
+    }
+}
+
+impl ConditionParameter for FurnitureEntryTypeFlags2 {
+    fn parse(raw: u32, _cis: Option<BString>) -> Result<Self, FormError> {
+        Ok(Self::from_bits_truncate(raw as u8))
     }
 }

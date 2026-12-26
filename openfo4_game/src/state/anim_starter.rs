@@ -78,10 +78,13 @@ impl AnimationSystem {
         &self,
         world: &mut World,
         entity: Entity,
+        target: Option<Entity>,
         action: Action,
         executor: &mut Executor,
         event_bus: &mut EventBus,
     ) {
+        let x = action == Action::InteractionEnter;
+
         let Some(action) = self.actions.0.get(&action) else {
             return;
         };
@@ -92,19 +95,30 @@ impl AnimationSystem {
                 return;
             };
 
+            if x {
+                dbg!(&reactions);
+            }
+
             for reaction in reactions {
                 let Ok(active_graphs) = world.get::<&ActiveBehaviorGraphs>(entity) else {
                     return;
                 };
+                if x {
+                    dbg!(&active_graphs.0);
+                }
+
                 if !active_graphs.0.contains(&reaction.behavior_graph) {
                     continue;
                 }
                 drop(active_graphs);
 
                 let subject = futures_lite::future::block_on(executor.get_or_load(world, entity));
+                let target = target.map(|target| {
+                    futures_lite::future::block_on(executor.get_or_load(world, target))
+                });
                 let res = reaction
                     .condition
-                    .eval(executor, world, event_bus, subject, None);
+                    .eval(executor, world, event_bus, subject, target);
 
                 tracing::trace!("condition for {} evaluated to {}", reaction.id, res);
                 if !res {
