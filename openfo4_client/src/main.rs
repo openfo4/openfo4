@@ -119,11 +119,16 @@ fn main() -> ExitCode {
 
     let window = wm.windows_mut().spawn(WindowBuilder::new());
 
-    let mut renderer = Renderer::new(RendererConfig {
+    let Ok(mut renderer) = Renderer::new(RendererConfig {
         validation: config.graphics.validation,
         gpuav: config.graphics.gpuav,
     })
-    .unwrap();
+    .inspect_err(|err| {
+        tracing::error!("failed to initialize renderer: {err}");
+    }) else {
+        return ExitCode::FAILURE;
+    };
+
     let entities = openfo4_core_pipeline::init(&mut renderer);
     let gizmos = Gizmos::new(&mut renderer);
 
