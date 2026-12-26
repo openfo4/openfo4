@@ -75,4 +75,5 @@ pub enum InputEvent {
     Actor(ActorInputEvent),
     ToggleFreeCamera,
     ToggleCameraMode,
+    ToggleGrabMode,
 }
