@@ -60,7 +60,7 @@ pub fn handle_weapon_fire_requests(
     }
 
     for entity in anim_events {
-        anim.send_action(world, entity, Action::FireSingle, executor, events);
+        anim.send_action(world, entity, None, Action::FireSingle, executor, events);
     }
 }
 
@@ -111,7 +111,7 @@ pub fn handle_weapon_reload_requests(
     }
 
     for entity in anim_events {
-        anim.send_action(world, entity, Action::Reload, executor, events);
+        anim.send_action(world, entity, None, Action::Reload, executor, events);
     }
 }
 

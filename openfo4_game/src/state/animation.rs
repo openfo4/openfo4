@@ -18,7 +18,7 @@ use openfo4_tasks::TaskPool;
 use openfo4_tracing::trace_span;
 
 use crate::assets::animation::AnimationSet;
-use crate::components::PlayerPerspective;
+use crate::components::{ActorFurniture, PlayerPerspective};
 use crate::state::UPS;
 use crate::state::actor::behavior::{ActorBehaviorData, ActorBehaviorDescriptor};
 use crate::state::anim_starter::ActiveBehaviorGraphs;
@@ -30,14 +30,18 @@ pub fn update_actor_animation_graphs(world: &mut World, loader: &AssetLoader, po
 
     let mut buffer = CommandBuffer::new();
 
-    for (entity, graphs, keywords, inventory, active_graph, perspective) in world.query_mut::<(
-        Entity,
-        &ActorAnimationGraphData,
-        &ObjectKeywords,
-        &Inventory,
-        Option<&ActiveAnimationGraph>,
-        Option<&PlayerPerspective>,
-    )>() {
+    for (entity, graphs, keywords, inventory, active_graph, perspective, furniture) in world
+        .query::<(
+            Entity,
+            &ActorAnimationGraphData,
+            &ObjectKeywords,
+            &Inventory,
+            Option<&ActiveAnimationGraph>,
+            Option<&PlayerPerspective>,
+            Option<&ActorFurniture>,
+        )>()
+        .iter()
+    {
         let mut active_index = None;
         let mut max_actor_keywords = 0;
         let mut max_target_keywords = 0;
@@ -52,21 +56,25 @@ pub fn update_actor_animation_graphs(world: &mut World, loader: &AssetLoader, po
             ItemData::Weapon(weapon) => weapon.drawn,
             _ => false,
         });
-        let weapon_keywords: HashSet<_> = inventory
-            .items()
-            .filter(|(_, item)| match &item.data {
-                ItemData::Weapon(weapon) => weapon.drawn,
-                _ => false,
-            })
-            .map(|(_, v)| v.combined_keywords.iter())
-            .flatten()
-            .copied()
-            .collect();
 
-        let expected_role = if is_weapon_drawn {
-            SubgraphRole::Weapon
+        let (expected_role, target_keywords) = if let Some(furniture) = furniture {
+            let keywords = world.get::<&ObjectKeywords>(furniture.furniture).unwrap();
+            (SubgraphRole::Furniture, keywords.iter().collect())
+        } else if is_weapon_drawn {
+            let weapon_keywords: HashSet<_> = inventory
+                .items()
+                .filter(|(_, item)| match &item.data {
+                    ItemData::Weapon(weapon) => weapon.drawn,
+                    _ => false,
+                })
+                .map(|(_, v)| v.combined_keywords.iter())
+                .flatten()
+                .copied()
+                .collect();
+
+            (SubgraphRole::Weapon, weapon_keywords)
         } else {
-            SubgraphRole::Mt
+            (SubgraphRole::Mt, HashSet::new())
         };
 
         // Avoid recomputing the current graph if no properties have changed compared
@@ -78,7 +86,7 @@ pub fn update_actor_animation_graphs(world: &mut World, loader: &AssetLoader, po
                     .actor_keywords
                     .iter()
                     .all(|kw| keywords.contains(*kw))
-                && active.target_keywords == weapon_keywords
+                && active.target_keywords == target_keywords
                 && active.role == expected_role
                 && active.perspective == perspective
             {
@@ -102,7 +110,7 @@ pub fn update_actor_animation_graphs(world: &mut World, loader: &AssetLoader, po
             if !graph
                 .target_keywords
                 .iter()
-                .all(|kw| weapon_keywords.contains(kw))
+                .all(|kw| target_keywords.contains(kw))
             {
                 continue;
             }
@@ -158,7 +166,7 @@ pub fn update_actor_animation_graphs(world: &mut World, loader: &AssetLoader, po
                 ActiveAnimationGraph {
                     index: active_index,
                     actor_keywords: keywords.iter().collect(),
-                    target_keywords: weapon_keywords.clone(),
+                    target_keywords: target_keywords.clone(),
                     role: expected_role,
                     perspective,
                 },
@@ -172,7 +180,7 @@ pub fn update_actor_animation_graphs(world: &mut World, loader: &AssetLoader, po
                 ActiveAnimationGraph {
                     index: active_index,
                     actor_keywords: keywords.iter().collect(),
-                    target_keywords: weapon_keywords.clone(),
+                    target_keywords: target_keywords.clone(),
                     role: expected_role,
                     perspective,
                 },

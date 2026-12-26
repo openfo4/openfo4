@@ -251,3 +251,18 @@ pub enum PlayerPerspective {
 /// The position where the camera of this player is located.
 #[derive(Copy, Clone, Debug)]
 pub struct PlayerCameraTransform(pub Transform);
+
+#[derive(Clone, Debug)]
+pub(crate) struct FurnitureMarkers(pub Vec<FurnitureMarker>);
+
+#[derive(Clone, Debug)]
+pub(crate) struct FurnitureMarker {
+    pub offset: Transform,
+}
+
+/// The furniture that the actor is using.
+#[derive(Copy, Clone, Debug)]
+pub(crate) struct ActorFurniture {
+    /// The furniture object.
+    pub furniture: Entity,
+}

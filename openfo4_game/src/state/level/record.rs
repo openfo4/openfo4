@@ -20,9 +20,9 @@ use openfo4_physics::components::{Collider, RigidBody, collect_collider_children
 use crate::assets::nif::{Instantiate, LoadNifFlags, NIF_TO_METERS, NifKey, NifScene};
 use crate::cell::CellId;
 use crate::components::{
-    ActorMarker, ActorProperties, BaseObject, Disabled, EditorLocation, NiTransform, ObjectBounds,
-    ObjectLockData, ObjectLockLevel, ObjectProperties, PlacedItem, PlacedReference, Root,
-    RootParent, Sex, TriggerBox, WorldSpace,
+    ActorMarker, ActorProperties, BaseObject, Disabled, EditorLocation, FurnitureMarker,
+    FurnitureMarkers, NiTransform, ObjectBounds, ObjectLockData, ObjectLockLevel, ObjectProperties,
+    PlacedItem, PlacedReference, Root, RootParent, Sex, TriggerBox, WorldSpace,
 };
 use crate::render::RenderObject;
 use crate::save;
@@ -83,6 +83,7 @@ pub struct SpawnEntity {
     ///
     /// If a bone is not included here the default transform from the skeleton should be used.
     pub initial_ragdoll_bone_transforms: Option<HashMap<BoneId, Transform>>,
+    pub furniture_markers: Option<FurnitureMarkers>,
 }
 
 impl SpawnEntity {
@@ -123,6 +124,7 @@ impl SpawnEntity {
             disabled,
             base,
             initial_ragdoll_bone_transforms,
+            furniture_markers,
         } = self;
 
         debug_assert!(base.is_some() || form.is_some());
@@ -229,6 +231,10 @@ impl SpawnEntity {
 
         if let Some(object_bounds) = object_bounds {
             world.insert_one(entity, object_bounds).unwrap();
+        }
+
+        if let Some(markers) = furniture_markers {
+            world.insert_one(entity, markers).unwrap();
         }
 
         if let Some(script) = script {
@@ -339,6 +345,7 @@ impl SpawnEntity {
             initial_ragdoll_bone_transforms: None,
             actor_data: None,
             actor_scene: None,
+            furniture_markers: None,
         }
     }
 
@@ -507,6 +514,7 @@ impl SpawnEntity {
         let mut inventory = None;
         let mut actor_data = None;
         let mut actor_scene = None;
+        let mut furniture_markers = None;
 
         let mut keywords = HashSet::default();
         for keyword in base.local.data.keywords() {
@@ -634,6 +642,25 @@ impl SpawnEntity {
                     });
                 }
             }
+            RecordData::Furniture(data) => {
+                let markers = data
+                    .marker_parameters
+                    .iter()
+                    .map(|marker| {
+                        let translation = marker.offset;
+                        let rotation = Quat::from_rotation_z(marker.rotation_z);
+                        let offset = Transform {
+                            translation,
+                            rotation,
+                            scale: Vec3::ONE,
+                        };
+
+                        FurnitureMarker { offset }
+                    })
+                    .collect();
+
+                furniture_markers = Some(FurnitureMarkers(markers));
+            }
             _ => {}
         }
 
@@ -706,6 +733,7 @@ impl SpawnEntity {
             initial_ragdoll_bone_transforms,
             actor_data,
             actor_scene,
+            furniture_markers,
             ..Default::default()
         })
     }

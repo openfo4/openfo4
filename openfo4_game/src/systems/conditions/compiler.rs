@@ -3,6 +3,7 @@ use openfo4_esp::FormId;
 use openfo4_esp::conditions::{
     Combinator, Comparator, ComparisonValue, Condition, ConditionFunction, FunctionReceiver,
 };
+use openfo4_esp::records::furniture::FurnitureEntryTypeFlags2;
 use openfo4_pex::{
     Binop, CallMethod, CallStatic, ConditionalBranch, Function, Instruction, Unop, Value,
     VariableDefinition,
@@ -407,6 +408,17 @@ fn lower_condition(translator: &mut Translator, condition: &Condition) -> Value 
             (value, Type::Bool)
         }
         // Combat
+        ConditionFunction::IsInCombat(ignore_ignoring) => {
+            // If non-zero we will return false iff `IsIgnoringCombat` && `IsInCombat`.
+            if *ignore_ignoring != 0 {
+                // TODO
+                (Value::Bool(false), Type::Bool)
+            } else {
+                let value =
+                    translator.cast_and_call(entity, "Actor", "IsInCombat", &[], Type::Bool);
+                (value, Type::Bool)
+            }
+        }
         // TODO
         ConditionFunction::IsAttacking => (Value::Bool(false), Type::Bool),
         ConditionFunction::IsMeleeAttacking => (Value::Bool(false), Type::Bool),
@@ -448,6 +460,15 @@ fn lower_condition(translator: &mut Translator, condition: &Condition) -> Value 
         ConditionFunction::GetSleeping => {
             let value = translator.cast_and_call(entity, "Actor", "GetSleepState", &[], Type::Int);
             (value, Type::Int)
+        }
+        // TODO
+        ConditionFunction::IsFurnitureEntryType(flags)
+        | ConditionFunction::IsFurnitureExitType(flags) => {
+            if flags.contains(FurnitureEntryTypeFlags2::OTHER) {
+                (Value::Bool(true), Type::Bool)
+            } else {
+                (Value::Bool(false), Type::Bool)
+            }
         }
         // Package
         ConditionFunction::GetIsCurrentPackage { package } => {

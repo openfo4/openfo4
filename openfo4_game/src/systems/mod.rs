@@ -16,6 +16,7 @@ pub mod conditions;
 pub mod controller;
 pub mod door;
 pub mod equipment;
+pub mod furniture;
 pub mod global;
 pub mod hierarchy;
 pub mod inventory;
