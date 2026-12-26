@@ -265,19 +265,9 @@ impl Instance {
 
         let mut enabled_layers = InstanceLayers::default();
         enabled_layers.validation = config.validation;
-        let enabled_layers = enabled_layers
-            .names()
-            .iter()
-            .map(|v| v.as_ptr())
-            .collect::<Vec<_>>();
 
-        // For now we just enable all extensions that we have queried support
-        // for and that are available.
-        let enabled_extensions = supported_extensions
-            .names()
-            .iter()
-            .map(|v| v.as_ptr())
-            .collect::<Vec<_>>();
+        let mut enabled_extensions = supported_extensions;
+        enabled_extensions.debug_utils = config.validation;
 
         let mut debug_info = vk::DebugUtilsMessengerCreateInfoEXT::default()
             .message_severity(
@@ -329,19 +319,22 @@ impl Instance {
 
         let mut layer_settings = vk::LayerSettingsCreateInfoEXT::default().settings(&settings);
 
-        for &name in &enabled_layers {
-            tracing::debug!(
-                "enabling layer {}",
-                unsafe { CStr::from_ptr(name) }.to_string_lossy()
-            );
-        }
-
-        for &name in &enabled_extensions {
-            tracing::debug!(
-                "enabling extension {}",
-                unsafe { CStr::from_ptr(name) }.to_string_lossy()
-            );
-        }
+        let enabled_layers = enabled_layers
+            .names()
+            .iter()
+            .map(|name| {
+                tracing::debug!("enabling layer {}", name.display());
+                name.as_ptr()
+            })
+            .collect::<Vec<_>>();
+        let enabled_extensions = enabled_extensions
+            .names()
+            .iter()
+            .map(|name| {
+                tracing::debug!("enabling extension {}", name.display());
+                name.as_ptr()
+            })
+            .collect::<Vec<_>>();
 
         let mut info = vk::InstanceCreateInfo::default()
             .application_info(&app)
