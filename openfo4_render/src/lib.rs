@@ -32,7 +32,7 @@ use openfo4_window::windows::{WindowId, WindowState};
 use pipelined_rendering::{Command, RenderThreadHandle};
 use thiserror::Error;
 
-use crate::backend::{DeviceDescriptor, DeviceQueueDescriptor};
+use crate::backend::{DeviceDescriptor, DeviceQueueDescriptor, vulkan};
 use crate::graph::{NodeLabel, SlotFlags, SlotKind, SlotLabel};
 
 // TODO: Remove
@@ -40,10 +40,12 @@ pub const FINAL_RENDER_PASS: NodeLabel = NodeLabel::new("POST_PROCESS_PASS");
 
 #[derive(Debug, Error)]
 pub enum Error {
-    #[error("no adapter")]
+    #[error("instance creation error: {0}")]
+    Instance(vulkan::Error),
+    #[error("no suitable adapter found")]
     NoAdapter,
-    // #[error("failed to request device: {}", 0)]
-    // NoDevice(RequestDeviceError),
+    #[error("device creation error: {0}")]
+    Device(vulkan::Error),
 }
 
 /// Configuration for [`Renderer`] creation.
@@ -69,7 +71,7 @@ impl Renderer {
         vk_conf.gpuav = config.gpuav;
         vk_conf.performance_counters = true;
 
-        let instance = Instance::new(vk_conf).unwrap();
+        let instance = Instance::new(vk_conf).map_err(Error::Instance)?;
 
         let preferred_adapter_id = std::env::var("RENDER_ADAPTER_ID")
             .map(|v| v.parse::<usize>().ok())
@@ -164,7 +166,9 @@ impl Renderer {
             count: NonZeroU32::MIN,
         }];
 
-        let mut device = adapter.create_device(&DeviceDescriptor { queues }).unwrap();
+        let mut device = adapter
+            .create_device(&DeviceDescriptor { queues })
+            .map_err(Error::Device)?;
         let queue = device.create_queue(graphics_queue.id).unwrap();
 
         let statistics = Arc::new(Statistics::default());

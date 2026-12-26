@@ -126,6 +126,15 @@ impl InstanceExtensions {
 
         names
     }
+
+    /// Discard any extensions where the dependencies are not satisfied.
+    fn discard_unsatisfied_dependencies(&mut self) {
+        self.surface_wayland &= self.surface;
+        self.surface_xcb &= self.surface;
+        self.surface_xlib &= self.surface;
+        self.surface_win32 &= self.surface;
+        self.surface_maintenance1 &= self.get_surface_capabilities2;
+    }
 }
 
 impl<'a> FromIterator<&'a CStr> for InstanceExtensions {
@@ -151,6 +160,8 @@ impl<'a> FromIterator<&'a CStr> for InstanceExtensions {
                 _ => (),
             }
         }
+
+        extensions.discard_unsatisfied_dependencies();
         extensions
     }
 }
@@ -317,6 +328,20 @@ impl Instance {
         }
 
         let mut layer_settings = vk::LayerSettingsCreateInfoEXT::default().settings(&settings);
+
+        for &name in &enabled_layers {
+            tracing::debug!(
+                "enabling layer {}",
+                unsafe { CStr::from_ptr(name) }.to_string_lossy()
+            );
+        }
+
+        for &name in &enabled_extensions {
+            tracing::debug!(
+                "enabling extension {}",
+                unsafe { CStr::from_ptr(name) }.to_string_lossy()
+            );
+        }
 
         let mut info = vk::InstanceCreateInfo::default()
             .application_info(&app)
