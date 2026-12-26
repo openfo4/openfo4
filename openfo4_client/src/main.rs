@@ -49,8 +49,10 @@ use openfo4_render::RenderTarget;
 use openfo4_render::Renderer;
 use openfo4_render::RendererConfig;
 use openfo4_ui_render::UiRenderer;
+use openfo4_window::cursor::CursorGrabMode;
 use openfo4_window::events::WindowEvent;
 use openfo4_window::windows::WindowBuilder;
+use openfo4_window::windows::WindowId;
 use openfo4_window::{WindowManager, WindowManagerContext};
 use render::RenderState;
 use render::physics_debug::{
@@ -160,6 +162,8 @@ fn main() -> ExitCode {
         key_events: Vec::new(),
         turn_events: Vec::new(),
         camera,
+        window,
+        cursor_grabbed: false,
     };
 
     wm.run(app);
@@ -290,6 +294,8 @@ struct App {
     key_events: Vec<KeyboardInput>,
     turn_events: Vec<InputEvent>,
     camera: Option<CameraState>,
+    window: WindowId,
+    cursor_grabbed: bool,
 }
 
 impl openfo4_window::App for App {
@@ -349,7 +355,9 @@ impl openfo4_window::App for App {
         }
     }
 
-    fn update(&mut self, _ctx: WindowManagerContext<'_>) {
+    fn update(&mut self, ctx: WindowManagerContext<'_>) {
+        let window = ctx.windows.state(self.window).unwrap();
+
         self.egui_ctx.draw(|ctx| {
             ui::draw_ui(
                 ctx,
@@ -362,6 +370,19 @@ impl openfo4_window::App for App {
         let inputs = self.keymap.process(self.key_events.drain(..));
         if let Some(player) = self.game.get_player() {
             for input in inputs.chain(self.turn_events.drain(..)) {
+                if matches!(input, InputEvent::ToggleGrabMode) {
+                    self.cursor_grabbed ^= true;
+
+                    let mode = if self.cursor_grabbed {
+                        CursorGrabMode::Locked
+                    } else {
+                        CursorGrabMode::None
+                    };
+
+                    window.set_cursor_grab(mode).unwrap();
+                    window.set_cursor_visibility(!self.cursor_grabbed);
+                }
+
                 if let Some(camera) = &mut self.camera
                     && camera.send_input(&mut self.game, input)
                 {
@@ -514,6 +535,11 @@ fn build_default_keymap() -> KeyMap {
         KeyCode::V,
         EventMode::OnKeyDown,
         InputEvent::ToggleCameraMode,
+    );
+    keymap.insert(
+        KeyCode::Escape,
+        EventMode::OnKeyDown,
+        InputEvent::ToggleGrabMode,
     );
 
     keymap
