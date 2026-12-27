@@ -1,3 +1,4 @@
+mod actor;
 mod actor_base;
 mod alias;
 mod faction;
