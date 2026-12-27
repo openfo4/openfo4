@@ -5173,25 +5173,23 @@ impl Read for SceneAction {
         }
 
         let ty = map.consume_next(Text::new(b"ANAM"))?;
-        let ty = ty.ok_or(FormError::MissingField("ANAM"))?.value;
+        let ty = ty.ok_or(FormError::MissingField("ANAM"))?;
 
         let name = map.consume_next(Text::new(b"NAM0"))?;
-        let name = name.map(|v| v.value);
 
         let actor = map.consume_next(Text::new(b"ALID"))?;
-        let actor = actor.ok_or(FormError::MissingField("ALID"))?.value;
+        let actor = actor.ok_or(FormError::MissingField("ALID"))?;
 
         let index = map.consume_next(Text::new(b"INAM"))?;
-        let index = index.ok_or(FormError::MissingField("INAM"))?.value;
+        let index = index.ok_or(FormError::MissingField("INAM"))?;
 
         let flags = map.consume_next(Text::new(b"FNAM"))?;
-        let flags = flags.map(|v| v.value);
 
         let start_phase = map.consume_next(Text::new(b"SNAM"))?;
-        let start_phase = start_phase.ok_or(FormError::MissingField("SNAM"))?.value;
+        let start_phase = start_phase.ok_or(FormError::MissingField("SNAM"))?;
 
         let end_phase = map.consume_next(Text::new(b"ENAM"))?;
-        let end_phase = end_phase.ok_or(FormError::MissingField("ENAM"))?.value;
+        let end_phase = end_phase.ok_or(FormError::MissingField("ENAM"))?;
 
         let data = match ty {
             SceneActionType::Dialogue => {
