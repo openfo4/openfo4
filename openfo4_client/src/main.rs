@@ -1,4 +1,5 @@
 mod camera;
+mod data;
 mod input;
 mod render;
 mod ui;
@@ -33,7 +34,6 @@ use openfo4_game::loader::FileLoader;
 use openfo4_game::save::MemorySaveDriver;
 use openfo4_game::shared::SharedState;
 use openfo4_game::state::GameState;
-use openfo4_game::state::data;
 use openfo4_game::state::esp::EspLoaderBuilder;
 use openfo4_game::state::hardcoded;
 use openfo4_game::state::hardcoded::HARDCODED_MODULE_ID;
@@ -60,6 +60,7 @@ use render::physics_debug::{
 };
 
 use crate::camera::CameraState;
+use crate::data::DataDirectoryContents;
 use crate::input::EventMode;
 use crate::input::InputEvent;
 use crate::input::KeyMap;
@@ -86,6 +87,10 @@ struct Args {
     /// loaded in the exact order specified.
     #[arg(long)]
     data: Option<Vec<PathBuf>>,
+    /// Allow starting the client without loading any plugins. This flag is only useful for testing.
+    /// If you run the game without any plugins, nothing will happen.
+    #[arg(long, default_value_t = false)]
+    allow_no_plugins: bool,
 }
 
 #[main]
@@ -139,8 +144,13 @@ fn main() -> ExitCode {
     let ui_renderer = Arc::new(UiRenderer::new(&mut renderer));
     let egui_ctx = EguiContext::new(ui_renderer.clone());
 
-    let game =
-        futures_lite::future::block_on(create_game(shared.clone(), pool, &data_dirs, config));
+    let contents = data::scan_data_directories(&data_dirs);
+    if contents.plugins.is_empty() && !args.allow_no_plugins {
+        tracing::error!("no plugins loaded, exiting");
+        return ExitCode::FAILURE;
+    }
+
+    let game = futures_lite::future::block_on(create_game(shared.clone(), pool, config, contents));
     let state = RenderState::new(
         renderer,
         RenderTarget::Window(window),
@@ -173,8 +183,8 @@ fn main() -> ExitCode {
 async fn create_game(
     shared: Arc<SharedState>,
     pool: TaskPoolSet,
-    data_dirs: &[PathBuf],
     config: Config,
+    contents: DataDirectoryContents,
 ) -> GameState {
     let mut loader = EspLoaderBuilder::new();
     loader.set_hardcoded(hardcoded::load_hardcoded_forms());
@@ -183,36 +193,22 @@ async fn create_game(
 
     let mut sources = Vec::new();
 
-    for path in data_dirs {
-        let contents = match data::scan_data_directory(path) {
-            Ok(contents) => contents,
-            Err(err) => {
-                tracing::error!(
-                    "failed to load from data directory {}: {}; skipping",
-                    path.to_string_lossy(),
-                    err
-                );
-                continue;
-            }
-        };
+    for path in contents.plugins {
+        let name = path.file_name().unwrap();
+        let name = Vec::from_os_string(name.to_owned()).unwrap();
 
-        for path in contents.plugins {
-            let name = path.file_name().unwrap();
-            let name = Vec::from_os_string(name.to_owned()).unwrap();
+        let file = File::open(path).unwrap();
+        let file = EspFile::new(file).await.unwrap();
 
-            let file = File::open(path).unwrap();
-            let file = EspFile::new(file).await.unwrap();
+        loader.push(BString::new(name), file);
+    }
 
-            loader.push(BString::new(name), file);
-        }
+    for path in contents.archives {
+        sources.push(path);
+    }
 
-        for path in contents.archives {
-            sources.push(path);
-        }
-
-        for path in contents.directories {
-            sources.push(path);
-        }
+    for path in contents.directories {
+        sources.push(path);
     }
 
     let file_loader = Arc::new(FileLoader::new(sources));
