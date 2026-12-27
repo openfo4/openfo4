@@ -14,9 +14,8 @@ impl Read for Conditions {
         let mut conditions = Vec::new();
 
         while let Some(data) = map.consume_next(Text::new(b"CTDA"))? {
-            let data = data.value;
-            let cis1 = map.consume_next(Text::new(b"CIS1"))?.map(|v| v.value);
-            let cis2 = map.consume_next(Text::new(b"CIS2"))?.map(|v| v.value);
+            let cis1 = map.consume_next(Text::new(b"CIS1"))?;
+            let cis2 = map.consume_next(Text::new(b"CIS2"))?;
 
             let function = ConditionFunction::parse(data, [cis1, cis2])?;
 

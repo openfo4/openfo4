@@ -670,7 +670,7 @@ where
             buf = output;
         }
 
-        let mut map = FieldMap::decode(&buf[..])?;
+        let mut map = FieldMap::new(&buf)?;
         macro_rules! read_data {
             ($($kind:tt => $data:tt),*$(,)?) => {
                 match RecordKind::from_label(header.typ) {
@@ -1815,90 +1815,6 @@ impl Decode for BString {
         }
 
         Ok(Self::new(s))
-    }
-}
-
-#[derive(Copy, Clone, Debug)]
-struct FieldHeader {
-    key: Text<4>,
-    size: u32,
-}
-
-impl FieldHeader {
-    fn read_value<B>(&self, mut buf: B) -> Result<GenericField, FormError>
-    where
-        B: Buf,
-    {
-        if buf.remaining() < self.size as usize {
-            return Err(FormError::Eof);
-        }
-
-        let value = buf.copy_to_bytes(self.size as usize).to_vec();
-        Ok(GenericField {
-            key: self.key,
-            size: self.size,
-            value,
-        })
-    }
-}
-
-impl Decode for FieldHeader {
-    fn decode<B>(mut buf: B) -> Result<Self, FormError>
-    where
-        B: Buf,
-    {
-        let key = Text::<4>::decode(&mut buf)?;
-        let size = u16::decode(&mut buf)?;
-        Ok(Self {
-            key,
-            size: size.into(),
-        })
-    }
-}
-
-#[derive(Clone)]
-struct GenericField {
-    key: Text<4>,
-    size: u32,
-    value: Vec<u8>,
-}
-
-impl GenericField {
-    fn to_field<T>(&self) -> Result<Field<T>, FormError>
-    where
-        T: Decode,
-    {
-        let value = T::decode(&mut &self.value[..])?;
-        Ok(Field { value })
-    }
-}
-
-impl Debug for GenericField {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct(stringify!(GenericField))
-            .field("key", &self.key)
-            .field("size", &self.size)
-            .finish_non_exhaustive()
-    }
-}
-
-#[derive(Copy, Clone, Debug)]
-struct Field<T> {
-    value: T,
-}
-
-impl<T> Decode for Field<T>
-where
-    T: Decode,
-{
-    fn decode<B>(mut buf: B) -> Result<Self, FormError>
-    where
-        B: Buf,
-    {
-        let _key = Text::<4>::decode(&mut buf)?;
-        let _size = u16::decode(&mut buf)?;
-        let value = T::decode(&mut buf)?;
-        Ok(Self { value })
     }
 }
 

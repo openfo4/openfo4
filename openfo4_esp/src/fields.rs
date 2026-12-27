@@ -1,16 +1,55 @@
 use std::collections::VecDeque;
+use std::fmt::Debug;
 use std::ops::{Deref, DerefMut};
 
 use bytes::Buf;
 
-use crate::{Decode, Field, FieldHeader, FormError, GenericField, Text};
+use crate::{Decode, FormError, Text};
 
 #[derive(Clone, Debug)]
-pub(crate) struct FieldMap {
-    fields: VecDeque<GenericField>,
+pub(crate) struct FieldMap<'a> {
+    fields: VecDeque<Field<'a>>,
 }
 
-impl FieldMap {
+impl<'a> FieldMap<'a> {
+    pub(crate) fn new(mut buf: &'a [u8]) -> Result<Self, FormError> {
+        let mut fields = VecDeque::new();
+        let mut predecing_xxxx_value = None;
+        while buf.has_remaining() {
+            let mut header = FieldHeader::decode(&mut buf)?;
+
+            // If the preceding field has key XXXX, size on the current
+            // field will be 0 and the size is instead stored inside
+            // the XXXX field.
+            if header.key.0 == *b"XXXX" {
+                let value = buf.get(..header.size).ok_or(FormError::Eof)?;
+                buf = &buf[header.size..];
+
+                let size = u32::decode(value).unwrap();
+                predecing_xxxx_value = Some(size);
+
+                continue;
+            }
+
+            if let Some(size) = predecing_xxxx_value
+                && header.size == 0
+            {
+                header.size = size as usize;
+                predecing_xxxx_value = None;
+            }
+
+            let value = buf.get(..header.size).ok_or(FormError::Eof)?;
+            buf = &buf[header.size..];
+
+            fields.push_back(Field {
+                key: header.key,
+                value,
+            });
+        }
+
+        Ok(Self { fields })
+    }
+
     pub(crate) fn next_key(&self) -> Option<Text<4>> {
         self.fields.front().map(|f| f.key)
     }
@@ -21,7 +60,7 @@ impl FieldMap {
 
     /// Consumes the next field if it has the given key. Returns `None` if the next field does not
     /// match the given key.
-    pub(crate) fn consume<T>(&mut self, key: Text<4>) -> Result<Option<Field<T>>, FormError>
+    pub(crate) fn consume<T>(&mut self, key: Text<4>) -> Result<Option<T>, FormError>
     where
         T: Decode,
     {
@@ -30,10 +69,10 @@ impl FieldMap {
         };
 
         let field = self.fields.remove(index).unwrap();
-        field.to_field().map(Some)
+        T::decode(field.value).map(Some)
     }
 
-    pub(crate) fn consume_next<T>(&mut self, key: Text<4>) -> Result<Option<Field<T>>, FormError>
+    pub(crate) fn consume_next<T>(&mut self, key: Text<4>) -> Result<Option<T>, FormError>
     where
         T: Decode,
     {
@@ -43,43 +82,7 @@ impl FieldMap {
         }
         let field = self.fields.pop_front().unwrap();
 
-        field.to_field().map(Some)
-    }
-}
-
-impl Decode for FieldMap {
-    fn decode<B>(mut buf: B) -> Result<Self, FormError>
-    where
-        B: Buf,
-    {
-        let mut fields = VecDeque::new();
-        let mut predecing_xxxx_value = None;
-        while buf.has_remaining() {
-            let mut header = FieldHeader::decode(&mut buf)?;
-
-            // If the preceding field has key XXXX, size on the current
-            // field will be 0 and the size is instead stored inside
-            // the XXXX field.
-            if &header.key.0 == b"XXXX" {
-                let field = header.read_value(&mut buf)?;
-                let xxxx_field = field.to_field::<u32>().unwrap();
-                predecing_xxxx_value = Some(xxxx_field.value);
-
-                continue;
-            }
-
-            if header.size == 0 {
-                if let Some(size) = predecing_xxxx_value.take() {
-                    header.size = size;
-                }
-            }
-
-            let field = header.read_value(&mut buf)?;
-
-            fields.push_back(field);
-        }
-
-        Ok(Self { fields })
+        T::decode(field.value).map(Some)
     }
 }
 
@@ -107,11 +110,11 @@ where
     T: Decode,
 {
     fn read(map: &mut FieldMap, key: Text<4>) -> Result<Self, FormError> {
-        map.consume(key).map(|f| f.map(|f| f.value))
+        map.consume(key)
     }
 
     fn read_next(map: &mut FieldMap, key: Text<4>) -> Result<Self, FormError> {
-        map.consume_next(key).map(|f| f.map(|f| f.value))
+        map.consume_next(key)
     }
 }
 
@@ -122,7 +125,7 @@ where
     fn read(map: &mut FieldMap, key: Text<4>) -> Result<Self, FormError> {
         let mut fields = Vec::new();
         while let Some(field) = map.consume(key)? {
-            fields.push(field.value);
+            fields.push(field);
         }
 
         Ok(fields)
@@ -131,7 +134,7 @@ where
     fn read_next(map: &mut FieldMap, key: Text<4>) -> Result<Self, FormError> {
         let mut fields = Vec::new();
         while let Some(field) = map.consume_next(key)? {
-            fields.push(field.value);
+            fields.push(field);
         }
 
         Ok(fields)
@@ -272,4 +275,30 @@ impl<T> DerefMut for SubField<T> {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.0
     }
+}
+
+#[derive(Copy, Clone, Debug)]
+struct FieldHeader {
+    key: Text<4>,
+    size: usize,
+}
+
+impl Decode for FieldHeader {
+    fn decode<B>(mut buf: B) -> Result<Self, FormError>
+    where
+        B: Buf,
+    {
+        let key = Text::<4>::decode(&mut buf)?;
+        let size = u16::decode(&mut buf)?;
+        Ok(Self {
+            key,
+            size: size.into(),
+        })
+    }
+}
+
+#[derive(Copy, Clone, Debug)]
+struct Field<'a> {
+    key: Text<4>,
+    value: &'a [u8],
 }
