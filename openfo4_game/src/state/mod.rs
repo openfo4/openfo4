@@ -2,7 +2,6 @@ pub mod actions;
 pub mod actor;
 pub mod anim_starter;
 pub mod animation;
-pub mod data;
 pub mod equipment;
 pub mod esp;
 pub mod globals;

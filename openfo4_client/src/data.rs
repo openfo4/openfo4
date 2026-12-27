@@ -6,7 +6,7 @@ use openfo4_tracing::trace_span;
 const PLUGIN_EXT: &[&str] = &["esp", "esl", "esm"];
 const ARCHIVE_EXT: &[&str] = &["ba2"];
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct DataDirectoryContents {
     pub plugins: Vec<PathBuf>,
     pub archives: Vec<PathBuf>,
@@ -14,7 +14,41 @@ pub struct DataDirectoryContents {
     pub directories: Vec<PathBuf>,
 }
 
-pub fn scan_data_directory<P>(path: P) -> Result<DataDirectoryContents, io::Error>
+impl Extend<Self> for DataDirectoryContents {
+    fn extend<I>(&mut self, iter: I)
+    where
+        I: IntoIterator<Item = Self>,
+    {
+        for item in iter {
+            self.plugins.extend(item.plugins);
+            self.archives.extend(item.archives);
+            self.directories.extend(item.directories);
+        }
+    }
+}
+
+pub fn scan_data_directories<P>(dirs: &[P]) -> DataDirectoryContents
+where
+    P: AsRef<Path>,
+{
+    let mut contents = DataDirectoryContents::default();
+    for path in dirs {
+        match scan_data_directory(path) {
+            Ok(data) => contents.extend([data]),
+            Err(err) => {
+                tracing::error!(
+                    "failed to load from data directory {}: {}; skipping",
+                    path.as_ref().to_string_lossy(),
+                    err
+                );
+            }
+        }
+    }
+
+    contents
+}
+
+fn scan_data_directory<P>(path: P) -> Result<DataDirectoryContents, io::Error>
 where
     P: AsRef<Path>,
 {
