@@ -46,7 +46,7 @@ jobs:
         key: ${{ runner.os }}-stable
     - uses: dtolnay/rust-toolchain@stable
     - run: rustup update stable --no-self-update && rustup default stable
-    - run: sudo apt-get update; sudo apt-get install --no-install-recommends libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev
+    - run: sudo apt-get update; sudo apt-get install --no-install-recommends libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev nasm
       if: runner.os == 'linux'
     - run: cargo test --workspace
 

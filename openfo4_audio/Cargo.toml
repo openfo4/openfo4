@@ -15,6 +15,7 @@ workspace = true
 [dependencies]
 openfo4_common = { version = "0.1.0", path = "../openfo4_common" }
 openfo4_tracing = { version = "0.1.0", path = "../openfo4_tracing" }
+ffmpeg_audio = { version = "0.1.0", path = "./ffmpeg_audio" }
 
 tracing = { workspace = true }
 glam = { workspace = true }
@@ -27,3 +28,4 @@ bytemuck = "1.19.0"
 crossbeam-queue = "0.3.14"
 event-listener = "5.4.2"
 futures-lite = "2.6.1"
+bytes = "1.12.2"

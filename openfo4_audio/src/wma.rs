@@ -1,125 +1,198 @@
-use std::io::{self, Cursor, Read, Seek, SeekFrom, Write};
-use std::process::{Command, Stdio};
+use core::slice;
+use std::io::{self, Read, Seek, SeekFrom};
 
-use openfo4_tracing::trace_span;
+use bytes::Buf;
+use ffmpeg_audio as ff;
+use ffmpeg_audio::CodecId;
+use symphonia::core::audio::sample::SampleFormat;
+use symphonia::core::audio::{
+    AsGenericAudioBufferRef, Audio, AudioSpec, Channels, GenericAudioBuffer, GenericAudioBufferRef,
+    Position,
+};
+use symphonia::core::codecs::audio::{
+    AudioCodecId, AudioCodecParameters, AudioDecoder, AudioDecoderOptions, FinalizeResult,
+};
+use symphonia::core::codecs::registry::{RegisterableAudioDecoder, SupportedAudioCodec};
+use symphonia::core::codecs::{CodecInfo, CodecParameters};
 use symphonia::core::common::FourCc;
 use symphonia::core::errors::Error;
 use symphonia::core::formats::probe::{
     ProbeDataMatchSpec, ProbeFormatData, ProbeableFormat, Score, Scoreable,
 };
 use symphonia::core::formats::{
-    Attachment, FormatId, FormatInfo, FormatOptions, FormatReader, MediaInfo, SeekMode, SeekTo,
-    SeekedTo, Track, TrackType,
+    FormatId, FormatInfo, FormatOptions, FormatReader, MediaInfo, SeekMode, SeekTo, SeekedTo,
+    Track, TrackFlags,
 };
-use symphonia::core::io::{MediaSourceStream, MediaSourceStreamOptions, ReadBytes, ScopedStream};
-use symphonia::core::meta::{ChapterGroup, Metadata};
-use symphonia::core::packet::Packet;
-use symphonia::default::formats::WavReader;
-use thiserror::Error;
+use symphonia::core::io::{MediaSourceStream, ReadBytes, ScopedStream};
+use symphonia::core::meta::{Metadata, MetadataLog};
+use symphonia::core::packet::{Packet, PacketRef};
+use symphonia::core::units::{Duration, TimeBase, Timestamp};
 
-pub struct XwmReader<'s> {
-    wav: Box<WavReader<'s>>,
+const FORMAT: FormatInfo = FormatInfo {
+    format: FormatId::new(FourCc::new(*b"xWMA")),
+    short_name: "xWMA",
+    long_name: "xWMA",
+};
+
+const CODEC: AudioCodecId = AudioCodecId::new(FourCc::new(*b"WMA2"));
+
+/// Reader for xWMA files.
+pub struct WmaReader<'s> {
+    reader: ff::FormatReader<Box<MediaSourceStream<'s>>>,
+    info: MediaInfo,
+    metadata: MetadataLog,
+    track: Track,
+    packet: ff::Packet,
 }
 
-impl<'s> XwmReader<'s> {
-    fn try_new(mss: MediaSourceStream<'s>, opts: FormatOptions) -> Result<Self, Error> {
-        let input = ffmpeg_xwm_to_wav(mss).map_err(|err| Error::IoError(io::Error::other(err)))?;
-        let wav_src = MediaSourceStream::new(
-            Box::new(Cursor::new(input)),
-            MediaSourceStreamOptions::default(),
-        );
-
-        let wav = Box::new(WavReader::try_new(wav_src, opts)?);
-        Ok(Self { wav })
-    }
-}
-
-impl FormatReader for XwmReader<'_> {
+impl<'a> FormatReader for WmaReader<'a> {
     fn format_info(&self) -> &FormatInfo {
-        self.wav.format_info()
+        &FORMAT
     }
 
     fn media_info(&self) -> &MediaInfo {
-        self.wav.media_info()
+        &self.info
     }
 
     fn metadata(&mut self) -> Metadata<'_> {
-        self.wav.metadata()
+        self.metadata.metadata()
     }
 
-    fn seek(&mut self, mode: SeekMode, to: SeekTo) -> Result<SeekedTo, Error> {
-        self.wav.seek(mode, to)
+    fn seek(&mut self, _mode: SeekMode, _to: SeekTo) -> Result<SeekedTo, Error> {
+        Err(Error::Unsupported(
+            "seeking is not yet supported for xWMA sources",
+        ))
     }
 
     fn tracks(&self) -> &[Track] {
-        self.wav.tracks()
+        slice::from_ref(&self.track)
     }
 
     fn next_packet(&mut self) -> Result<Option<Packet>, Error> {
-        self.wav.next_packet()
+        loop {
+            match self.reader.read_packet(&mut self.packet) {
+                Ok(()) => break,
+                Err(err) if err.kind() == ff::ErrorKind::Again => {}
+                Err(err) if err.kind() == ff::ErrorKind::Eof => return Ok(None),
+                Err(err) => return Err(Error::IoError(io::Error::other(err))),
+            }
+        }
+
+        let pts = Timestamp::new(self.packet.pts());
+        let dts = Timestamp::new(self.packet.dts());
+        let dur = Duration::new(self.packet.duration());
+        let data = self.packet.data();
+
+        let mut packet = Packet::new(0, pts, dur, data);
+        packet.dts = dts;
+
+        Ok(Some(packet))
     }
 
     fn into_inner<'s>(self: Box<Self>) -> MediaSourceStream<'s>
     where
         Self: 's,
     {
-        self.wav.into_inner()
-    }
-
-    fn attachments(&self) -> &[Attachment] {
-        self.wav.attachments()
-    }
-
-    fn chapters(&self) -> Option<&ChapterGroup> {
-        self.wav.chapters()
-    }
-
-    fn first_track(&self, track_type: TrackType) -> Option<&Track> {
-        self.wav.first_track(track_type)
-    }
-
-    fn first_track_known_codec(&self, track_type: TrackType) -> Option<&Track> {
-        self.wav.first_track_known_codec(track_type)
-    }
-
-    fn default_track(&self, track_type: TrackType) -> Option<&Track> {
-        self.wav.default_track(track_type)
+        *self.reader.into_inner()
     }
 }
 
-impl ProbeableFormat<'_> for XwmReader<'_> {
+impl<'a, 's> ProbeableFormat<'s> for WmaReader<'a> {
     fn try_probe_new(
-        mss: MediaSourceStream<'_>,
-        opts: FormatOptions,
-    ) -> Result<Box<dyn FormatReader + '_>, Error> {
-        Ok(Box::new(XwmReader::try_new(mss, opts)?))
+        mss: MediaSourceStream<'s>,
+        _opts: FormatOptions,
+    ) -> Result<Box<dyn FormatReader + 's>, Error>
+    where
+        Self: Sized,
+    {
+        let reader = ff::FormatReader::new(Box::new(mss), 2048).map_err(io::Error::other)?;
+        let stream = reader.streams().next().unwrap();
+
+        let raw_sample_format = stream.sample_format().unwrap();
+        let sample_format = match raw_sample_format {
+            ff::SampleFormat::U8 => SampleFormat::U8,
+            ff::SampleFormat::S16 => SampleFormat::S16,
+            ff::SampleFormat::S32 => SampleFormat::S32,
+            ff::SampleFormat::F32 => SampleFormat::F32,
+            ff::SampleFormat::F64 => SampleFormat::F64,
+            _ => todo!(),
+        };
+
+        let mut info = MediaInfo::default();
+
+        let tb = stream.time_base();
+        info.time_base = TimeBase::try_new(tb.num, tb.denom);
+        info.duration = Some(Duration::new(stream.duration()));
+        info.start_ts = Timestamp::new(stream.start_time());
+
+        let channels =
+            Channels::Positioned(Position::from_count(stream.channels()).unwrap_or_default());
+
+        if stream.codec() != CodecId::AV_CODEC_ID_WMAV2 {
+            return Err(Error::Unsupported("unsupported codec"));
+        }
+
+        let extra_data = ExtraData {
+            bit_rate: stream.bit_rate(),
+            block_align: stream.block_align(),
+            extra_data: stream.extra_data(),
+        }
+        .as_bytes();
+
+        let track = Track {
+            id: 0,
+            codec_params: Some(CodecParameters::Audio(AudioCodecParameters {
+                codec: CODEC,
+                profile: None,
+                sample_rate: Some(stream.sample_rate()),
+                bits_per_sample: Some(stream.bits_per_sample()),
+                bits_per_coded_sample: Some(stream.bits_per_codec_sample()),
+                channels: Some(channels),
+                extra_data: Some(extra_data),
+                frames_per_block: None,
+                verification_check: None,
+                max_frames_per_packet: None,
+                sample_format: Some(sample_format),
+            })),
+            language: None,
+            time_base: info.time_base,
+            num_frames: Some(stream.num_frames()),
+            duration: info.duration,
+            start_ts: info.start_ts,
+            delay: None,
+            padding: None,
+            flags: TrackFlags::DEFAULT,
+        };
+
+        Ok(Box::new(WmaReader {
+            reader,
+            info,
+            metadata: MetadataLog::default(),
+            track,
+            packet: ff::Packet::new(),
+        }))
     }
 
     fn probe_data() -> &'static [ProbeFormatData] {
-        const DATA: ProbeFormatData = ProbeFormatData {
+        const DATA: &[ProbeFormatData] = &[ProbeFormatData {
             spec: ProbeDataMatchSpec {
                 extensions: &["xwm"],
                 mime_types: &[],
                 markers: &[b"RIFF", b"XWMA"],
             },
-            info: FormatInfo {
-                format: FormatId::new(FourCc::new(*b"XWMA")),
-                short_name: "xwma",
-                long_name: "xwma",
-            },
-        };
+            info: FORMAT,
+        }];
 
-        &[DATA]
+        DATA
     }
 }
 
-impl Scoreable for XwmReader<'_> {
+impl<'a> Scoreable for WmaReader<'a> {
     fn score(mut src: ScopedStream<&mut MediaSourceStream<'_>>) -> Result<Score, Error> {
         let magic1 = src.read_quad_bytes()?;
-        src.ignore_bytes(4)?;
+        src.read_quad_bytes()?;
         let magic2 = src.read_quad_bytes()?;
-
-        if magic1 != *b"RIFF" && magic2 == *b"XWMA" {
+        if magic1 != *b"RIFF" || magic2 != *b"XWMA" {
             Ok(Score::Unsupported)
         } else {
             Ok(Score::Supported(255))
@@ -127,98 +200,195 @@ impl Scoreable for XwmReader<'_> {
     }
 }
 
-#[derive(Debug, Error)]
-enum ConvError {
-    #[error("failed to read source: {0}")]
-    ReadSource(io::Error),
-    #[error("failed to spawn ffmpeg process: {0}")]
-    Spawn(io::Error),
-    #[error("IO error while processing: {0}")]
-    Io(io::Error),
-    #[error("ffmpeg finished with non-zero status; output: {0}")]
-    ErrorStatus(String),
+/// Decoder for the WMAv2 audio codec.
+pub struct Wma2Decoder {
+    decoder: ff::Decoder,
+    params: AudioCodecParameters,
+    packet: ff::Packet,
+    frame: ff::Frame,
+    buffer: GenericAudioBuffer,
 }
 
-fn ffmpeg_xwm_to_wav(mut source: impl Read) -> Result<Vec<u8>, ConvError> {
-    let _span = trace_span!("ffmpeg_xwm_to_wav").entered();
-
-    let mut input = Vec::new();
-    source
-        .read_to_end(&mut input)
-        .map_err(ConvError::ReadSource)?;
-
-    let mut output = Vec::with_capacity(input.len());
-
-    let mut proc = Command::new("ffmpeg")
-        .arg("-i")
-        .arg("pipe:")
-        .arg("-f")
-        .arg("wav")
-        .arg("-c:a")
-        .arg("pcm_s16le")
-        .arg("pipe:")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(ConvError::Spawn)?;
-
-    // We need to constantly read from stdout while feeding
-    // stdin, otherwise ffmpeg will pause when running out of
-    // buffer space.
-    let stdin = proc.stdin.as_mut().unwrap();
-    let stdout = proc.stdout.as_mut().unwrap();
-
-    let (res0, res1) = std::thread::scope(|s| {
-        // FIXME: Yes this is bad, we should prefer an async API for this.
-        let t0 = s.spawn(|| stdin.write_all(&input));
-        let t1 = s.spawn(|| stdout.read_to_end(&mut output));
-
-        (t0.join().unwrap(), t1.join().unwrap())
-    });
-
-    let proc_output = proc.wait_with_output().map_err(ConvError::Io)?;
-    if !proc_output.status.success() {
-        let msg = String::from_utf8_lossy(&proc_output.stderr).to_string();
-        return Err(ConvError::ErrorStatus(msg));
+impl AudioDecoder for Wma2Decoder {
+    fn reset(&mut self) {
+        self.decoder.flush().ok();
     }
 
-    res0.map_err(ConvError::Io)?;
-    res1.map_err(ConvError::Io)?;
+    fn codec_info(&self) -> &CodecInfo {
+        &CodecInfo {
+            short_name: "WMAv2",
+            long_name: "WMAv2",
+            profiles: &[],
+        }
+    }
 
-    Ok(output)
-}
+    fn codec_params(&self) -> &AudioCodecParameters {
+        &self.params
+    }
 
-/// Reader for the FUZE audio format.
-pub struct FuzReader<'s> {
-    xwm: Box<XwmReader<'s>>,
-}
+    fn decode_ref(&mut self, packet: &PacketRef<'_>) -> Result<GenericAudioBufferRef<'_>, Error> {
+        self.packet.set_stream_id(packet.track_id);
+        self.packet.set_pts(packet.pts.get());
+        self.packet.set_dts(packet.dts.get());
+        self.packet.set_duration(packet.dur.get());
+        self.packet.set_data(packet.data);
 
-impl FuzReader<'_> {
-    fn try_new<'s>(
-        mut mss: MediaSourceStream<'s>,
-        opts: FormatOptions,
-    ) -> Result<FuzReader<'s>, Error> {
-        // Header:
-        // - 4b Magic ("FUZE")
-        // - 4b Version
-        // - 4b Lip data bytes
-        let mut buf = [0; 12];
-        mss.read_exact(&mut buf)?;
-
-        if buf[0..4] != *b"FUZE" {
-            return Err(Error::IoError(io::Error::other("bad magic for fuz file")));
+        self.buffer.clear();
+        if let Err(err) = self.decoder.send_packet(&self.packet) {
+            self.reset();
+            return Err(Error::IoError(io::Error::other(err)));
         }
 
-        let offset = 12
-            + u64::from(u32::from_le_bytes(
-                <[u8; 4]>::try_from(&buf[8..12]).unwrap(),
-            ));
-        mss.seek(SeekFrom::Start(offset))?;
+        loop {
+            match self.decoder.read_frame(&mut self.frame) {
+                Ok(()) => {}
+                // Need more data.
+                Err(err) if err.kind() == ff::ErrorKind::Again => break,
+                Err(err) if err.kind() == ff::ErrorKind::Eof => break,
+                Err(err) => {
+                    self.reset();
+                    return Err(Error::IoError(io::Error::other(err)));
+                }
+            }
 
-        let xwm = Box::new(XwmReader::try_new(mss, opts)?);
-        Ok(FuzReader { xwm })
+            generic_buffer_extend(&mut self.buffer, &self.frame);
+        }
+
+        Ok(self.buffer.as_generic_audio_buffer_ref())
     }
+
+    fn finalize(&mut self) -> FinalizeResult {
+        FinalizeResult { verify_ok: None }
+    }
+
+    fn last_decoded(&self) -> GenericAudioBufferRef<'_> {
+        self.buffer.as_generic_audio_buffer_ref()
+    }
+}
+
+impl RegisterableAudioDecoder for Wma2Decoder {
+    fn try_registry_new(
+        params: &AudioCodecParameters,
+        _opts: &AudioDecoderOptions,
+    ) -> Result<Box<dyn AudioDecoder>, Error>
+    where
+        Self: Sized,
+    {
+        let sample_format = params
+            .sample_format
+            .ok_or_else(|| io::Error::other("no sample format"))?;
+        let sample_rate = params
+            .sample_rate
+            .ok_or_else(|| io::Error::other("no sample rate"))?;
+        let channels = params
+            .channels
+            .as_ref()
+            .ok_or_else(|| io::Error::other("no channel config"))?;
+        let extra_data = params
+            .extra_data
+            .as_ref()
+            .ok_or_else(|| io::Error::other("no extradata present"))?;
+
+        let buffer = GenericAudioBuffer::new(
+            sample_format,
+            AudioSpec::new(sample_rate, channels.clone()),
+            2048,
+        );
+
+        let extra_data = ExtraData::from_bytes(extra_data);
+
+        let par = ff::CodecParams {
+            codec: CodecId::AV_CODEC_ID_WMAV2,
+            bits_per_sample: params.bits_per_sample.unwrap_or_default(),
+            bits_per_coded_sample: params.bits_per_coded_sample.unwrap_or_default(),
+            num_channels: channels.count() as u32,
+            sample_rate,
+            sample_format: sample_format_to_ff(sample_format),
+            block_align: extra_data.block_align,
+            bit_rate: extra_data.bit_rate,
+            frame_size: 0,
+            extra_data: extra_data.extra_data,
+        };
+
+        let decoder = ff::Decoder::new(&par).map_err(io::Error::other)?;
+
+        Ok(Box::new(Self {
+            decoder,
+            params: params.clone(),
+            frame: ff::Frame::new(),
+            buffer,
+            packet: ff::Packet::new(),
+        }))
+    }
+
+    fn supported_codecs() -> &'static [SupportedAudioCodec] {
+        &[SupportedAudioCodec {
+            id: CODEC,
+            info: CodecInfo {
+                short_name: "WMAv2",
+                long_name: "WMAv2",
+                profiles: &[],
+            },
+        }]
+    }
+}
+
+fn sample_format_to_ff(format: SampleFormat) -> ff::SampleFormat {
+    match format {
+        SampleFormat::U8 => ff::SampleFormat::U8,
+        SampleFormat::S16 => ff::SampleFormat::S16,
+        SampleFormat::S32 => ff::SampleFormat::S32,
+        SampleFormat::F32 => ff::SampleFormat::F32,
+        SampleFormat::F64 => ff::SampleFormat::F64,
+        _ => todo!(),
+    }
+}
+
+fn generic_buffer_extend(buf: &mut GenericAudioBuffer, frame: &ff::Frame) {
+    let num_frames = frame.num_samples() as usize;
+
+    macro_rules! impl_foreach {
+        ($($variant:tt => $t:ty),*,) => {
+            match buf {
+                $(
+                GenericAudioBuffer::$variant(buf) => {
+                    buf.grow_capacity(buf.frames() + num_frames);
+                    let start = buf.frames();
+
+                    buf.render_with(Some(num_frames), |index, channels| {
+                        // Only render new frames without overwriting previous frames.
+                        let index = index - start;
+
+                        for channel in 0..frame.num_channels() {
+                            let data = &frame.channel(channel)
+                                [index * size_of::<$t>()..(index + 1) * size_of::<$t>()];
+                            channels[channel as usize][index] =
+                                <$t>::from_ne_bytes(data.try_into().unwrap());
+                        }
+
+                        Ok(())
+                    }).unwrap();
+                }
+                )*
+                _ => unreachable!("u24/s24 format is not supported"),
+            }
+        };
+    }
+
+    impl_foreach! {
+        U8 => u8,
+        U16 => u16,
+        U32 => u32,
+        S8 => i8,
+        S16 => i16,
+        S32 => i32,
+        F32 => f32,
+        F64 => f64,
+    }
+}
+
+pub struct FuzReader<'s> {
+    xwm: Box<dyn FormatReader + 's>,
 }
 
 impl FormatReader for FuzReader<'_> {
@@ -252,37 +422,35 @@ impl FormatReader for FuzReader<'_> {
     {
         self.xwm.into_inner()
     }
-
-    fn attachments(&self) -> &[Attachment] {
-        self.xwm.attachments()
-    }
-
-    fn chapters(&self) -> Option<&ChapterGroup> {
-        self.xwm.chapters()
-    }
-
-    fn first_track(&self, track_type: TrackType) -> Option<&Track> {
-        self.xwm.first_track(track_type)
-    }
-
-    fn first_track_known_codec(&self, track_type: TrackType) -> Option<&Track> {
-        self.xwm.first_track_known_codec(track_type)
-    }
-
-    fn default_track(&self, track_type: TrackType) -> Option<&Track> {
-        self.xwm.default_track(track_type)
-    }
 }
 
 impl ProbeableFormat<'_> for FuzReader<'_> {
     fn try_probe_new(
-        mss: MediaSourceStream<'_>,
+        mut mss: MediaSourceStream<'_>,
         opts: FormatOptions,
     ) -> Result<Box<dyn FormatReader + '_>, Error>
     where
         Self: Sized,
     {
-        Ok(Box::new(Self::try_new(mss, opts)?))
+        // Header:
+        // - 4b Magic ("FUZE")
+        // - 4b Version
+        // - 4b Lip data bytes
+        let mut buf = [0; 12];
+        mss.read_exact(&mut buf)?;
+
+        if buf[0..4] != *b"FUZE" {
+            return Err(Error::IoError(io::Error::other("bad magic for fuz file")));
+        }
+
+        let offset = 12
+            + u64::from(u32::from_le_bytes(
+                <[u8; 4]>::try_from(&buf[8..12]).unwrap(),
+            ));
+        mss.seek(SeekFrom::Start(offset))?;
+
+        let xwm = WmaReader::try_probe_new(mss, opts)?;
+        Ok(Box::new(FuzReader { xwm }))
     }
 
     fn probe_data() -> &'static [ProbeFormatData] {
@@ -310,6 +478,36 @@ impl<'s> Scoreable for FuzReader<'s> {
             Ok(Score::Unsupported)
         } else {
             Ok(Score::Supported(255))
+        }
+    }
+}
+
+/// Extra data that is passed to the FFmpeg decoder.
+// FIXME: Ideally we would make this `Pod` and then cast into bytes directly,
+// but bytemuck requires `Sized` for all traits currently..
+#[derive(Clone, Debug)]
+struct ExtraData<'a> {
+    bit_rate: u64,
+    block_align: u32,
+    extra_data: &'a [u8],
+}
+
+impl<'a> ExtraData<'a> {
+    fn as_bytes(&self) -> Box<[u8]> {
+        let mut data = Vec::new();
+        data.extend(&self.bit_rate.to_ne_bytes());
+        data.extend(&self.block_align.to_ne_bytes());
+        data.extend(self.extra_data);
+        data.into()
+    }
+
+    fn from_bytes(mut buf: &'a [u8]) -> Self {
+        let bit_rate = buf.get_u64_ne();
+        let block_align = buf.get_u32_ne();
+        Self {
+            bit_rate,
+            block_align,
+            extra_data: buf,
         }
     }
 }

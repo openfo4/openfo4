@@ -29,4 +29,6 @@ exceptions = [
     { crate = "symphonia-format-riff", allow = ["MPL-2.0"] },
     
     { crate = "epaint_default_fonts", allow = ["OFL-1.1", "Ubuntu-font-1.0"] },
+
+    { crate = "ffmpeg-sys-next", allow = ["WTFPL"] },
 ]

@@ -65,7 +65,7 @@ impl Renderer {
                         sound.on_done.notify(1);
                     }
 
-                    if matches!(err, Error::Eof) {
+                    if !matches!(err, Error::Eof) {
                         tracing::error!("error while reading from audio source: {}", err);
                     }
 

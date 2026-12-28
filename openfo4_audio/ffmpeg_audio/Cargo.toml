@@ -1,0 +1,13 @@
+[package]
+name = "ffmpeg_audio"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies.ffmpeg-sys-next]
+version = "8.0.1"
+default-features = false
+features = ["avformat", "avcodec", "build", "static"]

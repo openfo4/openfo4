@@ -31,8 +31,10 @@ static PROBE: LazyLock<Probe> = LazyLock::new(|| {
     symphonia::default::register_enabled_formats(&mut probe);
 
     #[cfg(feature = "xwma")]
-    probe.register_format::<crate::wma::XwmReader<'_>>();
-    probe.register_format::<crate::wma::FuzReader<'_>>();
+    {
+        probe.register_format::<crate::wma::WmaReader>();
+        probe.register_format::<crate::wma::FuzReader>();
+    }
 
     probe
 });
@@ -40,6 +42,12 @@ static PROBE: LazyLock<Probe> = LazyLock::new(|| {
 static CODECS: LazyLock<CodecRegistry> = LazyLock::new(|| {
     let mut registry = CodecRegistry::default();
     symphonia::default::register_enabled_codecs(&mut registry);
+
+    #[cfg(feature = "xwma")]
+    {
+        registry.register_audio_decoder::<crate::wma::Wma2Decoder>();
+    }
+
     registry
 });
 
@@ -266,7 +274,7 @@ impl AudioSource {
     }
 }
 
-fn copy_frames_from_buffer_ref<Dst>(src: &GenericAudioBufferRef<'_>, dst: Dst) -> usize
+fn copy_frames_from_buffer_ref<Dst>(src: &GenericAudioBufferRef<'_>, dst: Dst)
 where
     Dst: BufMut<Sample = f32>,
 {
@@ -284,20 +292,25 @@ where
     }
 }
 
-fn copy_frames_from_buffer<T, Dst>(src: &AudioBuffer<T>, mut dst: Dst) -> usize
+fn copy_frames_from_buffer<T, Dst>(src: &AudioBuffer<T>, mut dst: Dst)
 where
     f32: FromSample<T>,
     T: Sample,
     Dst: BufMut<Sample = f32>,
 {
-    src.spec().channels().count();
-
     match src.spec().channels().count() {
         1 => {
-            let dst = dst.channel_mut(0).unwrap();
+            let left = dst.channel_mut(0).unwrap();
 
-            debug_assert!(dst.len() >= src.plane(0).unwrap().len());
-            for (sample, dst) in src.plane(0).unwrap().iter().zip(dst) {
+            debug_assert!(left.len() >= src.plane(0).unwrap().len());
+            for (sample, dst) in src.plane(0).unwrap().iter().zip(left) {
+                *dst = f32::from_sample(*sample);
+            }
+
+            let right = dst.channel_mut(1).unwrap();
+
+            debug_assert!(right.len() >= src.plane(0).unwrap().len());
+            for (sample, dst) in src.plane(0).unwrap().iter().zip(right) {
                 *dst = f32::from_sample(*sample);
             }
         }
@@ -324,14 +337,6 @@ where
         }
         _ => panic!("unsupported channel config"),
     }
-
-    //let mut frames_written = dst.num_frames();
-    // for index in 0..src.spec().channels.count() {
-    //     frames_written = frames_written.min(src.chan(index).len());
-    // }
-
-    //frames_written
-    0
 }
 
 #[derive(Debug, Error)]
@@ -449,21 +454,20 @@ impl Source {
                 Source::Empty => return Err(Error::Eof),
                 Source::Io(source) => match source.format_reader.next_packet() {
                     Ok(Some(packet)) => {
-                        if let Err(err) = source.decoder.decode(&packet) {
-                            match err {
-                                SymError::IoError(err) => {
-                                    tracing::debug!("discarding invalid packet: {err}");
-                                    continue;
-                                }
-                                SymError::DecodeError(err) => {
-                                    tracing::debug!("discarding invalid packet: {err}");
-                                    continue;
-                                }
-                                err => return Err(Error::Decode(err)),
+                        let buffer = match source.decoder.decode(&packet) {
+                            Ok(buffer) => buffer,
+                            Err(SymError::IoError(err)) => {
+                                dbg!(&err);
+                                tracing::debug!("discarding invalid packet: {err}");
+                                continue;
                             }
-                        }
-
-                        let buffer = source.decoder.decode(&packet).map_err(Error::Decode)?;
+                            Err(SymError::DecodeError(err)) => {
+                                dbg!(&err);
+                                tracing::debug!("discarding invalid packet: {err}");
+                                continue;
+                            }
+                            Err(err) => return Err(Error::Decode(err)),
+                        };
 
                         dst.reserve(buffer.frames());
                         copy_frames_from_buffer_ref(&buffer, &mut dst.spare_capacity_mut());
