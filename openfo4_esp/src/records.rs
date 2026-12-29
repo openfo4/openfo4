@@ -4069,7 +4069,7 @@ pub struct NavMesh {
     #[record("EDID")]
     pub id: Option<BString>,
     #[record("NVNM")]
-    pub geometry: NavMeshGeometry,
+    pub geometry: Option<NavMeshGeometry>,
 }
 
 #[derive(Clone, Debug)]
