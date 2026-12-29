@@ -8,15 +8,21 @@ use crate::state::level::record::SpawnEntity;
 use crate::systems::pathing;
 
 pub async fn load_navmesh(ctx: &LoadContext<'_>, data: &NavMesh) -> SpawnEntity {
-    let vertices: Vec<_> = data
-        .geometry
+    let Some(geometry) = &data.geometry else {
+        return SpawnEntity {
+            transform: NiTransform::from_translation(ctx.grid_offset().extend(0.0)),
+            ..Default::default()
+        };
+    };
+
+    let vertices: Vec<_> = geometry
         .vertices
         .iter()
         .map(|v| v.to_opengl() * NIF_TO_METERS)
         .collect();
     let mut indices = Vec::new();
 
-    for tri in &data.geometry.triangles {
+    for tri in &geometry.triangles {
         if tri.flags2.contains(NavMeshTriangleFlags2::FLOAT) {
             continue;
         }
