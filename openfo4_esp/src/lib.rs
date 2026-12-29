@@ -50,6 +50,8 @@ use crate::records::{
     StoryManagerEventNode, StoryManagerQuestNode, Terminal, Tree, VoiceType, Water, Weapon, Zoom,
 };
 
+pub use fields::SubField;
+
 #[derive(Debug, Error)]
 #[error("error reading field {field:?}: {error}")]
 struct RecordError {

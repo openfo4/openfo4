@@ -344,6 +344,21 @@ pub enum AliasData {
 }
 
 impl AliasData {
+    pub fn location(&self) -> Option<RecordId> {
+        match self {
+            Self::Location(id) => *id,
+            _ => None,
+        }
+    }
+
+    pub fn reference(&self) -> Option<&EntityRef> {
+        match self {
+            Self::Ref(ref_) => ref_.as_ref(),
+            Self::RefCollection(col) => col.first(),
+            _ => None,
+        }
+    }
+
     pub const fn as_ref(&self) -> Option<&Option<EntityRef>> {
         match self {
             Self::Ref(v) => Some(v),
