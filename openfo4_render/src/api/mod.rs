@@ -10,7 +10,7 @@ mod scheduler;
 use std::mem;
 use std::num::NonZeroUsize;
 use std::ops::{Bound, Range, RangeBounds};
-use std::sync::Arc;
+use std::sync::{Arc, SyncView};
 
 use bumpalo::Bump;
 use commands::{
@@ -23,7 +23,6 @@ use hashbrown::{HashMap, HashSet};
 use openfo4_common::cell::UnsafeRefCell;
 use openfo4_common::collections::scratch_buffer::ScratchBuffer;
 use openfo4_common::collections::vec_map::VecMap;
-use openfo4_common::utils::exclusive::Exclusive;
 use openfo4_tracing::trace_span;
 use parking_lot::Mutex;
 use queries::QueryPoolSet;
@@ -63,7 +62,7 @@ pub struct CommandExecutor {
     cmds: Mutex<CommandStream>,
     device: Device,
     adapter_props: AdapterProperties,
-    allocator: Exclusive<Bump>,
+    allocator: SyncView<Bump>,
     features: Features,
     scheduler: Scheduler,
     query_pools: QueryPoolSet,
@@ -87,7 +86,7 @@ impl CommandExecutor {
             cmds: Mutex::new(CommandStream::new()),
             query_pools: QueryPoolSet::new(device.clone()),
             adapter_props,
-            allocator: Exclusive::new(Bump::new()),
+            allocator: SyncView::new(Bump::new()),
             features,
             scheduler: Scheduler::new(),
             executor: Executor::new(
@@ -108,7 +107,7 @@ impl CommandExecutor {
 
         self.drain_cache();
 
-        let allocator = self.allocator.get_mut();
+        let allocator = self.allocator.as_mut();
 
         let cmd_stream = self.cmds.get_mut();
 
