@@ -1,9 +1,9 @@
 use std::num::NonZeroUsize;
+use std::sync::SyncView;
 
 use bumpalo::Bump;
 use glam::UVec2;
 use hashbrown::{HashMap, HashSet};
-use openfo4_common::utils::exclusive::Exclusive;
 use parking_lot::Mutex;
 
 use crate::api::BufferDescriptor;
@@ -26,7 +26,7 @@ pub struct CommandStream {
     /// This exists as a separate `Vec` to prevent constant allocations when inserting commands
     /// with a variable number of resource accesses.
     accesses: Vec<Resource<ResourceId>>,
-    allocator: Exclusive<Bump>,
+    allocator: SyncView<Bump>,
 }
 
 impl CommandStream {
@@ -34,13 +34,13 @@ impl CommandStream {
         Self {
             cmds: Vec::new(),
             accesses: Vec::new(),
-            allocator: Exclusive::new(Bump::new()),
+            allocator: SyncView::new(Bump::new()),
         }
     }
 
     /// Pushes a new [`Command`] to the end of this `CommandStream`.
     pub fn push(&mut self, resources: &Resources, cmd: Command) {
-        let allocator = self.allocator.get_mut();
+        let allocator = self.allocator.as_mut();
         let offset = self.accesses.len();
         cmd.write_accesses(resources, &mut self.accesses, &allocator);
         let count = self.accesses.len() - offset;
