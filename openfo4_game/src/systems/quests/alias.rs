@@ -1,3 +1,6 @@
+use std::borrow::Cow;
+
+use hashbrown::hash_map::Entry;
 use hashbrown::{HashMap, HashSet};
 use openfo4_common::components::Transform;
 use openfo4_core::record::RecordId;
@@ -12,6 +15,7 @@ use crate::components::WorldSpace;
 use crate::state::esp::{self, EspLoader};
 use crate::state::level::loader::{EntityLoader, EntityRef, SpawnEntityInfo};
 use crate::state::level::partial::PartialEntityFlags;
+use crate::systems::global::{AliasData, AliasKey, GlobalProperties};
 
 #[derive(Debug, Error)]
 pub enum Error {
@@ -20,6 +24,10 @@ pub enum Error {
     /// A non-optional alias did not resolve to a value.
     #[error("non-optional alias did not resolve")]
     NoAliasResoved(u32),
+    #[error("alias {1} for quest {0} does not exist")]
+    NoAlias(RecordId, u32),
+    #[error("cycle in alias dependencies")]
+    Cycle,
 }
 
 /// The initial set of aliases when a quest is first loaded and started.
@@ -36,33 +44,169 @@ impl InitQuestAliases {
         loader: &EntityLoader,
         quest: RecordId,
         aliases: &QuestAliases,
+        globals: &GlobalProperties,
     ) -> Result<Self, Error> {
         let mut values = Self::default();
 
-        for alias in &aliases.locations {
-            let data = load_location_alias(esp, quest, alias).await?;
-            if data.is_none() && !alias.flags.contains(QuestAliasFlags::OPTIONAL) {
-                return Err(Error::NoAliasResoved(alias.id));
-            }
+        let mut visitor = AliasVisitor::default();
+        visitor.quests.insert(quest, Cow::Borrowed(aliases));
 
-            if let Some(data) = data {
-                values.locations.insert(alias.id, data);
+        for (index, alias) in aliases.locations.iter().enumerate() {
+            visitor
+                .index
+                .insert((quest, alias.id), AliasIndex::Location(index));
+        }
+
+        for (index, alias) in aliases.references.iter().enumerate() {
+            visitor
+                .index
+                .insert((quest, alias.id), AliasIndex::Reference(index));
+        }
+
+        for alias in &aliases.locations {
+            if let Err(err) = visitor.fill(esp, loader, globals, quest, alias.id).await {
+                tracing::warn!(
+                    "failed to fill alias {} of quest {}: {}",
+                    alias.id,
+                    quest,
+                    err
+                );
             }
         }
 
         for alias in &aliases.references {
-            let data = load_reference_alias(esp, loader, quest, alias, &values).await?;
-            if data.is_none() && !alias.flags.contains(QuestAliasFlags::OPTIONAL) {
-                return Err(Error::NoAliasResoved(alias.id));
+            if let Err(err) = visitor.fill(esp, loader, globals, quest, alias.id).await {
+                tracing::warn!(
+                    "failed to fill alias {} of quest {}: {}",
+                    alias.id,
+                    quest,
+                    err
+                );
+            }
+        }
+
+        for ((q, alias), data) in visitor.loaded {
+            if q != quest {
+                continue;
             }
 
-            if let Some(data) = data {
-                values.references.insert(alias.id, data);
+            match data {
+                AliasData::Location(Some(id)) => {
+                    values.locations.insert(alias, id);
+                }
+                AliasData::Ref(Some(entity)) => {
+                    values.references.insert(alias, entity);
+                }
+                AliasData::RefCollection(_) => {
+                    todo!();
+                }
+                _ => {}
             }
         }
 
         Ok(values)
     }
+}
+
+#[derive(Clone, Debug, Default)]
+struct AliasVisitor<'a> {
+    quests: HashMap<RecordId, Cow<'a, QuestAliases>>,
+    index: HashMap<(RecordId, u32), AliasIndex>,
+    loaded: HashMap<(RecordId, u32), AliasData>,
+}
+
+impl AliasVisitor<'_> {
+    async fn fill(
+        &mut self,
+        esp: &EspLoader,
+        loader: &EntityLoader,
+        globals: &GlobalProperties,
+        quest: RecordId,
+        alias: u32,
+    ) -> Result<(), Error> {
+        let mut visited = HashSet::new();
+        let mut next = Some((quest, alias));
+        let mut queue = Vec::new();
+
+        // Descend
+        while let Some((quest, alias)) = next.take() {
+            if !visited.insert((quest, alias)) {
+                return Err(Error::Cycle);
+            }
+
+            let aliases = match self.quests.entry(quest) {
+                Entry::Occupied(entry) => entry.into_mut(),
+                Entry::Vacant(entry) => {
+                    let record = esp.lookup(Some(RecordKind::Quest), quest).await?;
+                    let RecordData::Quest(data) = record.local.data else {
+                        todo!();
+                    };
+
+                    for (index, alias) in data.aliases.locations.iter().enumerate() {
+                        self.index
+                            .insert((quest, alias.id), AliasIndex::Location(index));
+                    }
+
+                    for (index, alias) in data.aliases.references.iter().enumerate() {
+                        self.index
+                            .insert((quest, alias.id), AliasIndex::Reference(index));
+                    }
+
+                    entry.insert(Cow::Owned(data.aliases))
+                }
+            };
+
+            let Some(index) = self.index.get(&(quest, alias)).copied() else {
+                return Err(Error::NoAlias(quest, alias));
+            };
+
+            let dependency = match index {
+                AliasIndex::Location(index) => aliases.locations[index].dependency(quest, esp),
+                AliasIndex::Reference(index) => aliases.references[index].dependency(quest, esp),
+            };
+
+            queue.push((quest, alias));
+
+            if let Some(dependency) = dependency
+                && !self.loaded.contains_key(&(quest, alias))
+            {
+                next = Some(dependency);
+            }
+        }
+
+        // Ascend
+        while let Some((quest, alias)) = queue.pop() {
+            // These cannot panic because they are the same keys that we set
+            // while descending.
+            let aliases = self.quests.get(&quest).unwrap();
+            let index = *self.index.get(&(quest, alias)).unwrap();
+
+            let data = match index {
+                AliasIndex::Location(index) => {
+                    let alias = &aliases.locations[index];
+                    let id = load_location_alias(esp, quest, alias).await?;
+                    AliasData::Location(id)
+                }
+                AliasIndex::Reference(index) => {
+                    let alias = &aliases.references[index];
+                    let entity =
+                        load_reference_alias(esp, loader, quest, alias, &self.loaded, globals)
+                            .await?;
+                    AliasData::Ref(entity)
+                }
+            };
+
+            self.loaded.insert((quest, alias), data);
+        }
+
+        Ok(())
+    }
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+enum AliasIndex {
+    Location(usize),
+    Reference(usize),
 }
 
 async fn load_location_alias(
@@ -83,7 +227,8 @@ async fn load_reference_alias(
     loader: &EntityLoader,
     quest_id: RecordId,
     alias: &QuestReferenceAlias,
-    aliases: &InitQuestAliases,
+    aliases: &HashMap<(RecordId, u32), AliasData>,
+    globals: &GlobalProperties,
 ) -> Result<Option<EntityRef>, Error> {
     // We need to keep AI data so scene-defined AI packages don't
     // get dropped.
@@ -111,11 +256,15 @@ async fn load_reference_alias(
     }
 
     if let Some(loc) = &alias.location_alias_reference
-        && let Some(id) = aliases.locations.get(&loc.alias)
+        && let Some(location) = aliases
+            .get(&(quest_id, loc.alias))
+            .and_then(|alias| alias.location())
     {
-        let ref_type = esp_loader.resolve_form(loc.ref_type, *id).unwrap();
+        let ref_type = esp_loader.resolve_form(loc.ref_type, quest_id).unwrap();
 
-        let location = esp_loader.lookup(Some(RecordKind::Location), *id).await?;
+        let location = esp_loader
+            .lookup(Some(RecordKind::Location), location)
+            .await?;
         let RecordData::Location(data) = location.local.data else {
             todo!();
         };
@@ -156,9 +305,9 @@ async fn load_reference_alias(
         let base = esp_loader.resolve_form(data.object, quest_id).unwrap();
 
         let Some(at) = aliases
-            .references
-            .get(&u32::from(data.alias.alias))
-            .and_then(|a| a.record())
+            .get(&(quest_id, u32::from(data.alias.alias)))
+            .and_then(|alias| alias.reference())
+            .and_then(|alias| alias.record())
         else {
             return Ok(None);
         };
@@ -188,5 +337,52 @@ async fn load_reference_alias(
         return Ok(Some(entity));
     }
 
+    if let Some(data) = &alias.external_alias_reference {
+        let ext_quest = esp_loader.resolve_form(data.quest, quest_id).unwrap();
+
+        // If the external quest is already running we need to copy
+        // the current alias.
+        {
+            let mut aliases = globals.quests.aliases.lock();
+            if let Some(alias) = aliases.get_mut(&AliasKey {
+                quest: ext_quest,
+                alias: data.alias,
+            }) {
+                return Ok(alias.data.reference().cloned());
+            }
+        }
+
+        let entity = aliases
+            .get(&(ext_quest, data.alias))
+            .and_then(|alias| alias.reference())
+            .cloned();
+        return Ok(entity);
+    }
+
     Ok(None)
+}
+
+trait AliasDependency {
+    fn dependency(&self, quest: RecordId, esp: &EspLoader) -> Option<(RecordId, u32)>;
+}
+
+impl AliasDependency for QuestLocationAlias {
+    fn dependency(&self, _quest: RecordId, _esp: &EspLoader) -> Option<(RecordId, u32)> {
+        None
+    }
+}
+
+impl AliasDependency for QuestReferenceAlias {
+    fn dependency(&self, quest: RecordId, esp: &EspLoader) -> Option<(RecordId, u32)> {
+        if let Some(location) = &self.location_alias_reference {
+            return Some((quest, location.alias));
+        }
+
+        if let Some(external) = &self.external_alias_reference {
+            let quest = esp.resolve_form(external.quest, quest).unwrap();
+            return Some((quest, external.alias));
+        }
+
+        None
+    }
 }

@@ -88,7 +88,7 @@ impl QuestManager {
         events: &mut EventBus,
         executor: &mut Executor,
         audio: &mut AudioManager,
-        globals: &GlobalProperties,
+        globals: &Arc<GlobalProperties>,
     ) {
         let _span = trace_span!("QuestManager::update").entered();
 
@@ -353,7 +353,7 @@ impl QuestManager {
         dialogue::initiate_player_npc_interactions(world, events, self, executor);
     }
 
-    fn advance_quests(&mut self, executor: &mut Executor, globals: &GlobalProperties) {
+    fn advance_quests(&mut self, executor: &mut Executor, globals: &Arc<GlobalProperties>) {
         for (quest_id, quest) in &mut self.quests {
             let mut quests = globals.quests.quests.lock();
             let global = quests.entry(*quest_id).or_insert_with(|| global::Quest {
@@ -411,6 +411,7 @@ impl QuestManager {
                         let id = *quest_id;
                         let esp_loader = self.esp_loader.clone();
                         let entity_loader = self.entity_loader.clone();
+                        let globals = globals.clone();
 
                         // Let's load some aliases!
                         let task = self.pool.spawn(async move {
@@ -422,12 +423,18 @@ impl QuestManager {
                                 unreachable!();
                             };
 
-                            InitQuestAliases::load(&esp_loader, &entity_loader, id, &data.aliases)
-                                .await
-                                .inspect_err(|err| {
-                                    tracing::error!("failed to load aliases for quest {id}: {err}");
-                                })
-                                .unwrap()
+                            InitQuestAliases::load(
+                                &esp_loader,
+                                &entity_loader,
+                                id,
+                                &data.aliases,
+                                &globals,
+                            )
+                            .await
+                            .inspect_err(|err| {
+                                tracing::error!("failed to load aliases for quest {id}: {err}");
+                            })
+                            .unwrap()
                         });
 
                         quest.state = QuestState::Starting(QuestStarting::Load(task));
