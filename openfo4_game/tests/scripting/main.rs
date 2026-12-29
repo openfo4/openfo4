@@ -1,12 +1,4 @@
-mod actor;
-mod actor_base;
-mod alias;
-mod faction;
-mod form;
-mod global_variable;
-mod location_alias;
-mod object_reference;
-mod quest;
-mod reference_alias;
+mod functions;
+mod quests;
 mod runner;
 mod save;

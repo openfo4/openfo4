@@ -154,7 +154,7 @@ pub struct Keyword {
     pub full_name: Option<LString>,
 }
 
-#[derive(Clone, Debug, Record)]
+#[derive(Clone, Debug, Default, Record)]
 pub struct LocationReferenceType {
     #[record("EDID")]
     pub id: BString,
@@ -4834,7 +4834,7 @@ pub enum QuestAliasLevel {
 #[derive(Clone, Debug, Record)]
 pub struct QuestAliasFindMatchingReferenceNearAlias {
     #[record("ALNA")]
-    pub alias: i32,
+    pub alias: u32,
     #[record("ALNT")]
     pub r#type: i32,
 }
@@ -4849,7 +4849,7 @@ pub struct QuestLocationAlias {
     #[record("FNAM")]
     pub flags: QuestAliasFlags,
     #[record("ALFI")]
-    pub force_into_alias_when_filled: Option<i32>,
+    pub force_into_alias_when_filled: Option<u32>,
     #[record("ALFL")]
     pub specific_location: Option<FormId>,
     #[record("ALFA")]
@@ -4861,7 +4861,7 @@ pub struct QuestLocationAlias {
     #[record("CTDA")]
     pub conditions: Conditions,
     #[record("ALCC")]
-    pub closest_to_alias: Option<i32>,
+    pub closest_to_alias: Option<u32>,
     #[record("ALED")]
     _end_marker: Option<()>,
 }
@@ -4881,7 +4881,7 @@ pub struct QuestAliasLocationAliasReference {
 #[record(ordered)]
 pub struct QuestAliasReferenceAliasLocation {
     #[record("ALFA")]
-    pub alias: i32,
+    pub alias: u32,
     #[record("KNAM")]
     pub keyword: Option<FormId>,
 }
@@ -4894,7 +4894,7 @@ pub struct QuestAliasExternalAlias {
     pub quest: FormId,
     /// The ID of the alias in the other quest.
     #[record("ALEA")]
-    pub alias: i32,
+    pub alias: u32,
 }
 
 #[derive(Clone, Debug, Record)]
@@ -4909,7 +4909,7 @@ pub struct QuestAliasFindMatchingFromEvent {
 #[derive(Clone, Debug, BinaryStruct)]
 pub struct QuestAliasLinkedAlias {
     pub keyword: FormId,
-    pub alias: i32,
+    pub alias: u32,
 }
 
 bitflags! {

@@ -43,6 +43,14 @@ impl TestRunnerBuilder {
         self.esp.insert(data)
     }
 
+    pub fn add_record_with<T, F>(&mut self, f: F) -> RecordId
+    where
+        T: Into<RecordData>,
+        F: FnOnce(RecordId) -> T,
+    {
+        self.esp.insert_with(f)
+    }
+
     pub fn add_reference_record<T>(&mut self, data: T) -> RecordId
     where
         T: Into<RecordData>,
@@ -235,19 +243,28 @@ impl StaticEspLoaderBuilder {
     where
         T: Into<RecordData>,
     {
+        self.insert_with(|_| data)
+    }
+
+    pub fn insert_with<T, F>(&mut self, f: F) -> RecordId
+    where
+        T: Into<RecordData>,
+        F: FnOnce(RecordId) -> T,
+    {
         let form = FormId(self.next_id + 1);
         self.next_id += 1;
+        let id = RecordId::new(MODULE_ID, form);
 
         self.records.insert(
-            RecordId::new(MODULE_ID, form),
+            id,
             Record {
                 id: form,
                 flags: RecordHeaderFlags::empty(),
-                data: data.into(),
+                data: f(id).into(),
             },
         );
 
-        RecordId::new(MODULE_ID, form)
+        id
     }
 
     pub fn build(self) -> Arc<EspLoader> {

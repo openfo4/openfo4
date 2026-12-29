@@ -53,7 +53,10 @@ unexpected_cfgs = { level = "warn", check-cfg = [
 ] }
 
 [profile.dev]
-opt-level = 0
+# opt-level = 0 results in async functions taking too much stack space. See:
+# https://github.com/rust-lang/rust/issues/132050
+# https://clippy.rust-lang.org/master/index.html?groups=cargo%2Ccomplexity%2Ccorrectness%2Cnursery%2Cpedantic%2Cperf%2Crestriction%2Cstyle%2Csuspicious%2Cdeprecated&search=large_stac#large_unopt_stack_frames
+opt-level = 1
 lto = "off"
 debug-assertions = true
 overflow-checks = true
