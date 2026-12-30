@@ -149,7 +149,12 @@ fn lower_condition(translator: &mut Translator, condition: &Condition) -> Value 
         FunctionReceiver::MyKiller => {
             translator.cast_and_call(subject, "Actor", "GetKiller", &[], "Actor")
         }
-        _ => todo!(),
+        // `QuestAlias` is available when the condition record is a children of a `Quest`
+        // record (.e.g. an dialogue record) and refers to the alias of this actor,
+        // but the actor in the alias is used for all operations.
+        // This means `QuestAlias` in practice is the same as the original actor?
+        FunctionReceiver::QuestAlias => subject,
+        x => todo!("{:?}", x),
     };
 
     let (lhs, ty) = match &condition.function {
