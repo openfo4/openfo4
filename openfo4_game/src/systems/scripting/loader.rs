@@ -1264,7 +1264,9 @@ fn record_instance_script_name(data: &RecordData) -> Option<&'static str> {
         RecordData::Note(_) => Some("ObjectReference"),
         RecordData::Npc(_) => Some("Actor"),
         RecordData::Weapon(_) => Some("ObjectReference"),
-        _ => todo!(),
+        RecordData::LeveledItem(_) => Some("ObjectReference"),
+        RecordData::LeveledActor(_) => Some("Actor"),
+        x => todo!("{:?}", x),
     }
 }
 
