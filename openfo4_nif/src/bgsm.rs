@@ -231,9 +231,10 @@ impl Bgsm {
 
         let grayscale_to_palette_scale = reader.get_f32()?;
 
-        let grayscale_palette = grayscale_to_palette_color.then_some(GreyscalePalette {
+        let grayscale_palette = (!grayscale_texture.is_empty()).then_some(GreyscalePalette {
             grayscale_texture,
             scale: grayscale_to_palette_scale,
+            color: grayscale_to_palette_color,
         });
 
         Ok(Self {
@@ -304,5 +305,7 @@ impl Decode for Translucency {
 #[derive(Clone, Debug)]
 pub struct GreyscalePalette {
     pub grayscale_texture: String,
+    /// Enable grayscale color mapping.
+    pub color: bool,
     pub scale: f32,
 }

@@ -5,8 +5,9 @@ public static const u32 MATERIAL_FLAGS_FLIP_NORMAL_Y = 1 << 1;
 public static const u32 MATERIAL_FLAGS_METALLIC_FROM_SPECULAR = 1 << 2;
 public static const u32 MATERIAL_FLAGS_ROUGHNESS_FROM_GLOSSINESS = 1 << 3;
 public static const u32 MATERIAL_FLAGS_NORMAL_ENCODING_TWO_COMPONENT = 1 << 4;
-public static const u32 MATERIAL_FLAGS_GRAYSCALE_PALETTE = 1 << 5;
+public static const u32 MATERIAL_FLAGS_GRAYSCALE_COLOR = 1 << 5;
 public static const u32 MATERIAL_FLAGS_TERRAIN = 1 << 6;
+public static const u32 MATERIAL_FLAGS_GRAYSCALE_ALPHA = 1 << 7;
 
 public struct Material {
     public u32 flags;
