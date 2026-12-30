@@ -467,7 +467,9 @@ fn create_material(
     };
 
     let alpha_mask = match material.alpha_mode {
-        AlphaMode::Mask(mask) => mask,
+        AlphaMode::Mask(mask) | AlphaMode::BlendMask(mask) => mask,
+        // The mask value 0 will suceed in all cases, effectively making
+        // all fragments visible.
         _ => 0.0,
     };
 

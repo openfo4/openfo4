@@ -496,7 +496,7 @@ impl InstanceBuffer {
                 self.num_transparent += 1;
                 InstanceKey::Transparent(self.transparent.insert(&instance))
             }
-            AlphaMode::Blend => {
+            AlphaMode::Blend | AlphaMode::BlendMask(_) => {
                 self.num_translucent += 1;
                 InstanceKey::Translucent(self.translucent.insert(&instance))
             }

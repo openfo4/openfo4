@@ -128,6 +128,8 @@ pub enum AlphaMode {
     /// transparent. Otherwise it is fully opaque.
     Mask(f32),
     Blend,
+    /// Mask, then blend.
+    BlendMask(f32),
 }
 
 impl Eq for AlphaMode {}
@@ -140,6 +142,7 @@ impl Hash for AlphaMode {
             Self::Opaque => {}
             Self::Mask(value) => value.to_bits().hash(state),
             Self::Blend => {}
+            Self::BlendMask(value) => value.to_bits().hash(state),
         }
     }
 }
