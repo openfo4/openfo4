@@ -93,6 +93,11 @@ func shading(input: Input) -> Vec4 {
         return base_color;
     }
 
+    // For non-masked materials `alpha_mask` is 0.
+    if (base_color.a < material.alpha_mask) {
+        return Vec4(0.0);
+    }
+
     let normal = load_normal(input);
 
     let specular_strength = material.specular_strength * get_specular_strength(input);
