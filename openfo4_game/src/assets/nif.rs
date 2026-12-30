@@ -489,7 +489,11 @@ async fn load_material(
         }
 
         if let Some(blend) = alpha_property.alpha_blend {
-            alpha_mode = Some(AlphaMode::Blend);
+            if let Some(AlphaMode::Mask(mask)) = alpha_mode {
+                alpha_mode = Some(AlphaMode::BlendMask(mask));
+            } else {
+                alpha_mode = Some(AlphaMode::Blend);
+            }
         }
     }
 
@@ -529,6 +533,12 @@ async fn load_material(
                     0.0
                 },
                 grayscale_palette_scale: shader_property.grayscale_to_palette_scale,
+                grayscale_palette_color: shader_property
+                    .shader_flags1
+                    .contains(ShaderFlags1::GRAYSCALE_TO_PALETTE_COLOR),
+                grayscale_palette_alpha: shader_property
+                    .shader_flags1
+                    .contains(ShaderFlags1::GRAYSCALE_TO_PALETTE_ALPHA),
                 ..Default::default()
             };
 
@@ -639,6 +649,12 @@ async fn load_material(
                     // Alpha is unaffected by base color scale.
                     property.base_color.a,
                 ]),
+                grayscale_palette_color: property
+                    .shader_flags1
+                    .contains(ShaderFlags1::GRAYSCALE_TO_PALETTE_COLOR),
+                grayscale_palette_alpha: property
+                    .shader_flags1
+                    .contains(ShaderFlags1::GRAYSCALE_TO_PALETTE_ALPHA),
                 ..Default::default()
             };
 
