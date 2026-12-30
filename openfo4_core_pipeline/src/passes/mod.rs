@@ -292,8 +292,9 @@ bitflags! {
         const METALLIC_FROM_SPECULAR = 1 << 2;
         const ROUGHNESS_FROM_GLOSSINESS = 1 << 3;
         const NORMAL_ENCODING_TWO_CHANNEL = 1 << 4;
-        const GRAYSCALE_PALETTE = 1 << 5;
+        const GRAYSCALE_PALETTE_COLOR = 1 << 5;
         const TERRAIN = 1 << 6;
+        const GRAYSACLE_PALETTE_ALPHA = 1 << 7;
     }
 }
 

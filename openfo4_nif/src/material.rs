@@ -120,7 +120,7 @@ bitflags! {
         const TEMP_REFRACTION = 1 << 2;
         const VERTEX_ALPHA = 1 << 3;
         const GRAYSCALE_TO_PALETTE_COLOR = 1 << 4;
-        const GRAYSCALE_TO_PALETTE_SCALE = 1 << 5;
+        const GRAYSCALE_TO_PALETTE_ALPHA = 1 << 5;
         const USE_FALLOFF = 1 << 6;
         const ENVIRONMENT_MAPPING = 1 << 7;
         const RGB_FALLOFF = 1 << 8;
@@ -239,8 +239,8 @@ pub struct BSEffectShaderProperty {
     pub name: String,
     pub extra_data: Vec<BlockRef>,
     pub controller: Option<BlockRef>,
-    pub shader_flags1: u32,
-    pub shader_flags2: u32,
+    pub shader_flags1: ShaderFlags1,
+    pub shader_flags2: ShaderFlags2,
     pub uv_offset: Vec2,
     pub uv_scale: Vec2,
     pub source_texture: String,
@@ -272,8 +272,8 @@ impl Decode for BSEffectShaderProperty {
             .collect::<Result<_, _>>()?;
 
         let controller = <Option<BlockRef>>::decode(reader)?;
-        let shader_flags1 = reader.get_u32()?;
-        let shader_flags2 = reader.get_u32()?;
+        let shader_flags1 = ShaderFlags1::from_bits_truncate(reader.get_u32()?);
+        let shader_flags2 = ShaderFlags2::from_bits_truncate(reader.get_u32()?);
         let uv_offset = Vec2::decode(reader)?;
         let uv_scale = Vec2::decode(reader)?;
         let source_texture = String::decode(reader)?;

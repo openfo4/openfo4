@@ -85,6 +85,7 @@ impl Asset for BgsmStandardMaterial {
             specular_color: Color::from_rgb(bgsm.specular_color.to_array()),
             specular_strength: bgsm.specular_strength,
             depth_bias: if bgsm.decal { DECAL_DEPTH_BIAS } else { 0.0 },
+            grayscale_palette_color: bgsm.grayscale_palette.as_ref().is_some_and(|p| p.color),
             ..Default::default()
         };
 
