@@ -3549,23 +3549,43 @@ impl<'a> CommandEncoder<'a> {
 
         assert!(mip_level < texture.mip_levels);
 
-        let value = vk::ClearColorValue { uint32: value };
+        let aspect_mask = if texture.format.is_depth() {
+            vk::ImageAspectFlags::DEPTH
+        } else {
+            vk::ImageAspectFlags::COLOR
+        };
+
         let subresource_range = vk::ImageSubresourceRange {
-            aspect_mask: vk::ImageAspectFlags::COLOR,
+            aspect_mask,
             base_mip_level: mip_level,
             level_count: 1,
             base_array_layer: 0,
             layer_count: 1,
         };
 
-        unsafe {
-            self.device.cmd_clear_color_image(
-                self.buffer,
-                texture.image,
-                vk::ImageLayout::TRANSFER_DST_OPTIMAL,
-                &value,
-                &[subresource_range],
-            );
+        if texture.format.is_depth() {
+            unsafe {
+                self.device.cmd_clear_depth_stencil_image(
+                    self.buffer,
+                    texture.image,
+                    vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                    &vk::ClearDepthStencilValue {
+                        depth: f32::from_bits(value[0]),
+                        stencil: 0,
+                    },
+                    &[subresource_range],
+                );
+            }
+        } else {
+            unsafe {
+                self.device.cmd_clear_color_image(
+                    self.buffer,
+                    texture.image,
+                    vk::ImageLayout::TRANSFER_DST_OPTIMAL,
+                    &vk::ClearColorValue { uint32: value },
+                    &[subresource_range],
+                );
+            }
         }
     }
 
