@@ -25,7 +25,14 @@ func main(input: Input) -> Output {
     let instance = instances[input.draw_id];
     let material = materials[instance.material_index];
 
-    let alpha = textures[material.base_color_texture].Sample(sampler, input.uv).a * input.alpha * material.base_color.a;
+    let base_color_texture = textures[material.base_color_texture].Sample(sampler, input.uv).a;
+    var alpha = base_color_texture * input.alpha * material.base_color.a;
+    if ((material.flags & MATERIAL_FLAGS_GRAYSCALE_ALPHA) != 0) {
+        let x = clamp(base_color_texture, 0.0, 1.0);
+        let y = clamp(alpha, 0.0, 1.0);
+        alpha = textures[material.grayscale_palette_texture].SampleLevel(sampler, Vec2(x, y), 0.0).a;
+    }
+
     if (alpha < material.alpha_mask) {
         discard;
     }

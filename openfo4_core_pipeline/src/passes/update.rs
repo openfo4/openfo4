@@ -448,7 +448,14 @@ fn create_material(
     let grayscale_palette = match material.grayscale_palette {
         Some(handle) => match images.get(handle.id()).copied() {
             Some(texture) => {
-                flags |= MaterialFlags::GRAYSCALE_PALETTE;
+                if material.grayscale_palette_color {
+                    flags |= MaterialFlags::GRAYSCALE_PALETTE_COLOR;
+                }
+
+                if material.grayscale_palette_alpha {
+                    flags |= MaterialFlags::GRAYSACLE_PALETTE_ALPHA;
+                }
+
                 texture
             }
             None => {
