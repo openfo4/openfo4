@@ -39,28 +39,28 @@ impl EntityBuilder {
         self.inner.add_bundle(components.into_raw());
     }
 
-    pub fn build(&mut self) -> BuiltEntity<'_> {
+    pub fn build(self) -> BuiltEntity {
         BuiltEntity {
-            inner: self.inner.build(),
-            entities: &self.components,
+            inner: self.inner.into_bundle(),
+            entities: self.components,
         }
     }
 }
 
-pub struct BuiltEntity<'a> {
-    inner: hecs::BuiltEntity<'a>,
-    entities: &'a HashSet<TypeId>,
+pub struct BuiltEntity {
+    inner: hecs::OwnedBuiltEntity,
+    entities: HashSet<TypeId>,
 }
 
 #[expect(
     private_interfaces,
     reason = "The private types are part of the private trait implementation"
 )]
-impl<'a> DynamicBundle for BuiltEntity<'a> {
-    type RawBundle = hecs::BuiltEntity<'a>;
+impl DynamicBundle for BuiltEntity {
+    type RawBundle = hecs::OwnedBuiltEntity;
 
     fn init(&self, world: &mut World) {
-        for id in self.entities {
+        for id in &self.entities {
             register_type_once_dynamic(world, *id);
         }
     }
@@ -96,7 +96,7 @@ impl<'a> DynamicBundle for BuiltEntity<'a> {
     where
         F: FnMut(TypeId),
     {
-        for id in self.entities {
+        for id in &self.entities {
             f(*id);
         }
     }
