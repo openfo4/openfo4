@@ -34,7 +34,7 @@ resolver = "2"
 [workspace.dependencies]
 # Core
 glam = "0.33.3"
-hecs = "0.11.0"
+hecs = "0.11.4"
 hashbrown = "0.16.1"
 tracing = "0.1.44"
 parking_lot = "0.13.0"

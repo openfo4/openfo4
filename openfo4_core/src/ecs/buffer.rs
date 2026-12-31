@@ -1,3 +1,4 @@
+use crate::WorldExt;
 use crate::ecs::{Bundle, Component, DynamicBundle, Entity, World};
 
 /// A buffer to record changes to a [`World`].
@@ -14,7 +15,7 @@ impl CommandBuffer {
     /// Spawns a new entity with the given components.
     pub fn spawn<T>(&mut self, components: T)
     where
-        T: DynamicBundle,
+        T: DynamicBundle + Send + Sync + 'static,
     {
         self.insert_or_spawn(None, components);
     }
@@ -25,7 +26,7 @@ impl CommandBuffer {
     /// ignored.
     pub fn insert<T>(&mut self, entity: Entity, components: T)
     where
-        T: DynamicBundle,
+        T: DynamicBundle + Send + Sync + 'static,
     {
         self.insert_or_spawn(Some(entity), components);
     }
@@ -40,7 +41,7 @@ impl CommandBuffer {
 
     fn insert_or_spawn<T>(&mut self, entity: Option<Entity>, components: T)
     where
-        T: DynamicBundle,
+        T: DynamicBundle + Send + Sync + 'static,
     {
         fn insert_deferred<T>(world: &mut World, entity: Option<Entity>, components: *mut ())
         where
@@ -112,8 +113,19 @@ impl CommandBuffer {
                 Event::Despawn(entity) => {
                     world.despawn(entity).ok();
                 }
+                Event::Queue(f) => {
+                    f(world);
+                }
             }
         }
+    }
+
+    pub fn queue(&mut self, f: impl FnOnce(&mut World) + Send + Sync + 'static) {
+        self.events.push(Event::Queue(Box::new(f)));
+    }
+
+    pub fn add_children(&mut self, parent: Entity, children: Entity) {
+        self.queue(move |world| world.add_children(parent, children));
     }
 }
 
@@ -128,4 +140,25 @@ enum Event {
         entity: Entity,
     },
     Despawn(Entity),
+    Queue(Box<dyn FnOnce(&mut World) + Send + Sync + 'static>),
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::ecs::{CommandBuffer, EntityBuilder, World};
+
+    #[test]
+    fn command_buffer_entity_builder() {
+        let mut world = World::new();
+        let mut cmds = CommandBuffer::new();
+
+        {
+            let entity = world.reserve_entity();
+            let mut builder = EntityBuilder::new();
+            builder.add(String::from("Hello"));
+            cmds.insert(entity, builder.build());
+        }
+
+        cmds.run_on(&mut world);
+    }
 }
