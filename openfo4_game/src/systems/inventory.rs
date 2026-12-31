@@ -24,7 +24,7 @@ use crate::state::equipment::{EquipmentItemModels, load_item};
 use crate::state::esp::EspLoader;
 use crate::state::hardcoded::KEYWORD_FEMALE;
 use crate::state::npc::ObjectKeywords;
-use crate::systems::equipment::{EquipmentKey, unequip_item};
+use crate::systems::attachments::{AttachmentId, Attachments};
 use crate::systems::inventory::visibility::VisibilityTracker;
 use crate::systems::scripting::Executor;
 use crate::systems::scripting::loader::ScriptObject;
@@ -113,7 +113,7 @@ pub struct ItemStack {
     pub base_keywords: HashSet<RecordId>,
     pub combined_keywords: HashSet<RecordId>,
     pub data: ItemData,
-    pub equipment_keys: Vec<EquipmentKey>,
+    pub equipment_keys: Vec<AttachmentId>,
     pub equipment_slots: HashSet<u32>,
     pub script: Option<ScriptObject>,
     pub visibility: ItemVisibilityFlags,
@@ -570,6 +570,7 @@ impl InventorySystem {
             let Ok(mut inventory) = world.get::<&mut Inventory>(entity) else {
                 continue;
             };
+            let mut attachments = world.get::<&mut Attachments>(entity).unwrap();
 
             let item = inventory.items.get_mut(key.0).unwrap();
 
@@ -601,7 +602,17 @@ impl InventorySystem {
 
             let keys = core::mem::take(&mut item.equipment_keys);
             drop(inventory);
-            unequip_item(entity, keys, world);
+
+            let mut cmd_bufs = Vec::new();
+            for key in keys {
+                let cmds = attachments.detach(entity, key);
+                cmd_bufs.push(cmds);
+            }
+
+            drop(attachments);
+            for mut cmds in cmd_bufs {
+                cmds.run_on(world);
+            }
         }
     }
 

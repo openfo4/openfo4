@@ -246,7 +246,7 @@ pub struct ActorCharacter {
 
 impl ActorCharacter {
     pub fn instantiate(&self, root: Entity, world: &mut World) {
-        let (skeleton, anchors) = self.skeleton.instantiate(root, world);
+        let (skeleton, attachments) = self.skeleton.instantiate(root, world);
 
         let body_parts = self.build_body_parts(root);
 
@@ -255,14 +255,14 @@ impl ActorCharacter {
                 continue;
             };
 
-            let Some(anchor) = anchors.0.values().find(|b| b.bone == bone.id) else {
+            let Some(entity) = attachments.bone(bone.id) else {
                 continue;
             };
 
             // A bone tagged body part must include all recursive
             // children since colliders may be children.
             // We skip children entities that are other bones.
-            let mut queue = VecDeque::from(vec![anchor.entity]);
+            let mut queue = VecDeque::from(vec![entity]);
 
             while let Some(entity) = queue.pop_front() {
                 world.insert_one(entity, *body_part).unwrap();
@@ -273,7 +273,7 @@ impl ActorCharacter {
             }
         }
 
-        world.insert(root, (skeleton, anchors)).unwrap();
+        world.insert(root, (skeleton, attachments)).unwrap();
     }
 
     /// Returns the body parts for each bone.

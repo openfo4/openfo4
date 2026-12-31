@@ -28,7 +28,6 @@ use crate::render::RenderObject;
 use crate::save;
 use crate::state::actor::ActorData;
 use crate::state::actor::scene::ActorScene;
-use crate::state::animation::SkeletonAnchors;
 use crate::state::esp::GlobalRecord;
 use crate::state::hardcoded::PUNCTUAL_LIGHT_INTENSITY_FACTOR;
 use crate::state::level::data_ext::RecordDataExt;
@@ -41,8 +40,8 @@ use crate::state::level::{LoadContext, TransientEntityId};
 use crate::state::npc::ObjectKeywords;
 use crate::state::terrain::TerrainMeshDescriptor;
 use crate::systems::FacingDirection;
+use crate::systems::attachments::Attachments;
 use crate::systems::door::{Door, DoorState, PortalDoor};
-use crate::systems::equipment::{Equipment, equip_item};
 use crate::systems::global::GlobalProperties;
 use crate::systems::inventory::{Inventory, ItemStack};
 use crate::systems::lights::{LightFlicker, LightFlickerMode};
@@ -139,7 +138,7 @@ impl SpawnEntity {
 
             if let Some(skeleton) = &scene.skeleton {
                 let mut skeleton = SkeletonInstance::new(skeleton.clone());
-                let mut anchors = SkeletonAnchors::default();
+                let mut attachments = Attachments::new(&skeleton.skeleton);
 
                 if let Some(transforms) = initial_ragdoll_bone_transforms {
                     for (bone, transform) in transforms {
@@ -147,21 +146,16 @@ impl SpawnEntity {
                     }
                 }
 
-                let mut equipment = Equipment::default();
-                equip_item(
+                let (_, mut cmds) = attachments.attach(
                     entity,
-                    &scene,
-                    &skeleton,
-                    &mut anchors,
                     world,
-                    &mut equipment,
-                    None,
+                    &scene,
                     LoadNifFlags::GRAPHICS | LoadNifFlags::COLLIDERS,
+                    None,
                 );
 
-                world
-                    .insert(entity, (skeleton, equipment, anchors))
-                    .unwrap();
+                cmds.run_on(world);
+                world.insert(entity, (skeleton, attachments)).unwrap();
             } else {
                 let mut bones = HashMap::new();
                 scene.instantiate_with_feedback(
