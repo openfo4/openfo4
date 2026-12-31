@@ -13,8 +13,7 @@ use openfo4_hkx::{HkObject, HkxFile};
 
 use crate::assets::data_file::DataFile;
 use crate::assets::nif::{LoadNifFlags, NifKey, NifScene};
-use crate::state::animation::SkeletonAnchors;
-use crate::systems::equipment::{Equipment, equip_item};
+use crate::systems::attachments::Attachments;
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub struct SkeletonConfig<'a> {
@@ -125,11 +124,7 @@ impl ActorSkeleton {
         }
     }
 
-    pub fn instantiate(
-        &self,
-        root: Entity,
-        world: &mut World,
-    ) -> (SkeletonInstance, SkeletonAnchors) {
+    pub fn instantiate(&self, root: Entity, world: &mut World) -> (SkeletonInstance, Attachments) {
         self.instantiate_skeleton(root, world)
     }
 
@@ -137,7 +132,7 @@ impl ActorSkeleton {
         &self,
         root: Entity,
         world: &mut World,
-    ) -> (SkeletonInstance, SkeletonAnchors) {
+    ) -> (SkeletonInstance, Attachments) {
         let mut bones_by_name = HashMap::new();
         for bone in self.skeleton.bones() {
             bones_by_name.insert(bone.name.to_lowercase(), bone.id);
@@ -145,24 +140,23 @@ impl ActorSkeleton {
 
         // Re-root all entities directly to the root actor.
         let skeleton = SkeletonInstance::new(self.skeleton.clone());
-        let mut anchors = SkeletonAnchors::default();
+        let mut attachments = Attachments::new(&skeleton.skeleton);
 
         // Dropping the equipment here means we cannot ever despawn the scene
         // without dropping the entity, but thats ok, we never want to do it
         // anyways.
-        let mut equipment = Equipment::default();
-        equip_item(
+
+        let (_, mut commands) = attachments.attach(
             root,
-            &self.scene,
-            &skeleton,
-            &mut anchors,
             world,
-            &mut equipment,
-            None,
+            &self.scene,
             LoadNifFlags::GRAPHICS | LoadNifFlags::COLLIDERS,
+            None,
         );
 
-        (SkeletonInstance::new(self.skeleton.clone()), anchors)
+        commands.run_on(world);
+
+        (SkeletonInstance::new(self.skeleton.clone()), attachments)
     }
 }
 

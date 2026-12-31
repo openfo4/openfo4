@@ -28,7 +28,6 @@ use crate::state::npc::ActorMovementSpeeds;
 use crate::systems::FacingDirection;
 use crate::systems::actor_value::{ActorValue, ActorValueProperties};
 use crate::systems::ai::{EnableAiMarker, PackageStack};
-use crate::systems::equipment::Equipment;
 use crate::systems::inventory::{
     AddItemEvent, AddItemEventAsync, EquipItemEvent, Inventory, ItemStack,
 };
@@ -242,7 +241,6 @@ impl ActorData {
                 (
                     ActorMarker,
                     Inventory::default(),
-                    Equipment::default(),
                     self.properties,
                     self.props,
                     MovementDirection::ZERO,

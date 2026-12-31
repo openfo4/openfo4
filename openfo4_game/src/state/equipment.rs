@@ -2,7 +2,6 @@ use std::collections::VecDeque;
 use std::time::Duration;
 
 use hashbrown::{HashMap, HashSet};
-use openfo4_animation::skeleton::SkeletonInstance;
 use openfo4_asset::{AssetLoader, Handle};
 use openfo4_core::ecs::{Entity, World};
 use openfo4_core::hierarchy::Children;
@@ -18,12 +17,11 @@ use thiserror::Error;
 
 use crate::assets::nif::{LoadNifFlags, NifKey, NifScene};
 use crate::components::WorldSpace;
-use crate::state::animation::SkeletonAnchors;
 use crate::state::esp::EspLoader;
 use crate::state::hardcoded::DAMAGE_TYPE_PHYSICAL;
 use crate::state::hardcoded::fallout4::KEYWORD_REMAP_MUZZLE_TO_PROJECTILE_NODE;
 use crate::state::level::items::{LoadItemProps, resolve_item};
-use crate::systems::equipment::{Equipment, EquipmentKey, equip_item};
+use crate::systems::attachments::{AttachmentId, Attachments};
 use crate::systems::inventory::{
     AimProps, ItemData, ItemKind, ItemStack, WeaponItemData, WeaponProjectileNode, WeaponType,
 };
@@ -288,12 +286,8 @@ impl EquipmentItemModels {
     pub fn attach_scene(&self, world: &mut World, root: Entity) -> AttachedScenes {
         let _span = trace_span!("EquipmentItemModels::attach_scene").entered();
 
-        // FIXME: We currently remove these components, then put them
-        // back at the end to satisfy the borrowing impl of `equip_item`,
-        // but this is not good because it may reshuffle the entity archetype data.
-        let skeleton = world.remove_one::<SkeletonInstance>(root).unwrap();
-        let mut equipment = world.remove_one::<Equipment>(root).unwrap();
-        let mut anchors = world.remove_one::<SkeletonAnchors>(root).unwrap();
+        let mut attachments = world.get::<&mut Attachments>(root).unwrap();
+        let mut cmd_bufs = Vec::new();
 
         let mut keys = HashMap::new();
         let mut children = HashMap::<_, Vec<_>>::new();
@@ -314,21 +308,31 @@ impl EquipmentItemModels {
                 None
             };
 
-            let key = equip_item(
-                root,
-                scene,
-                &skeleton,
-                &mut anchors,
-                world,
-                &mut equipment,
-                parent_key,
-                LoadNifFlags::GRAPHICS,
-            );
+            let (key, cmds) =
+                attachments.attach(root, world, scene, LoadNifFlags::GRAPHICS, parent_key);
+            cmd_bufs.push(cmds);
             keys.insert(index, key);
 
             if let Some(children) = children.remove(&index) {
                 queue.extend(children);
             }
+        }
+
+        let projectile_node = self.projectile_node.map(|index| {
+            let key = *keys.get(&index).unwrap();
+            let attachment = attachments
+                .attachment_point(key, PROJECTILE_NODE_NAME)
+                .or_else(|| attachments.attachment_point(key, MUZZLE_NODE_NAME))
+                .unwrap();
+            WeaponProjectileNode {
+                entity: attachment.entity,
+                offset: attachment.offset,
+            }
+        });
+
+        drop(attachments);
+        for mut cmds in cmd_bufs {
+            cmds.run_on(world);
         }
 
         // Copy worldspace to all new entities.
@@ -343,21 +347,6 @@ impl EquipmentItemModels {
             }
         }
 
-        let projectile_node = self.projectile_node.map(|index| {
-            let key = keys.get(&index).unwrap();
-            let item = equipment.get(*key).unwrap();
-            let attachment = item
-                .attachment(PROJECTILE_NODE_NAME)
-                .or_else(|| item.attachment(MUZZLE_NODE_NAME))
-                .unwrap();
-            WeaponProjectileNode {
-                entity: attachment.entity,
-                offset: attachment.offset,
-            }
-        });
-
-        world.insert(root, (skeleton, equipment, anchors)).unwrap();
-
         AttachedScenes {
             keys: keys.into_values().collect(),
             projectile_node,
@@ -367,7 +356,7 @@ impl EquipmentItemModels {
 
 #[derive(Clone, Debug)]
 pub struct AttachedScenes {
-    pub keys: Vec<EquipmentKey>,
+    pub keys: Vec<AttachmentId>,
     pub projectile_node: Option<WeaponProjectileNode>,
 }
 
