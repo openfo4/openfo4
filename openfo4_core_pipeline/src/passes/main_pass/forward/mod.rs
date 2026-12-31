@@ -16,6 +16,7 @@ pub struct ForwardParams<'a> {
     pub camera: CameraUniform,
     pub textures: &'a [&'a TextureView],
     pub sampler: &'a Sampler,
+    pub clamped_sampler: &'a Sampler,
     pub visbuffer_load_op: LoadOp<ClearValue>,
     pub depth_load_op: LoadOp<f32>,
     pub instances_out: BufferSlice<'a>,

@@ -21,6 +21,7 @@ StructuredBuffer<SpotLight> spot_lights;
 StructuredBuffer<Material> materials;
 Texture2D<Vec4>[] textures;
 SamplerState sampler;
+SamplerState clamped_sampler;
 ConstantBuffer<SceneData> scene;
 
 RWStructuredBuffer<Element> elements;
@@ -80,13 +81,13 @@ func shading(input: Input) -> Vec4 {
     if ((material.flags & MATERIAL_FLAGS_GRAYSCALE_COLOR) != 0) {
         let x = clamp(base_color_texture.g, 0.0, 1.0);
         let y = clamp(material.grayscale_palette_scale - (1.0 - input.vertex_color.r), 0.0, 1.0);
-        base_color.rgb = textures[material.grayscale_palette_texture].SampleLevel(sampler, Vec2(x, y), 0.0).rgb;
+        base_color.rgb = textures[material.grayscale_palette_texture].SampleLevel(clamped_sampler, Vec2(x, y), 0.0).rgb;
     }
 
     if ((material.flags & MATERIAL_FLAGS_GRAYSCALE_ALPHA) != 0) {
         let x = clamp(base_color_texture.a, 0.0, 1.0);
         let y = clamp(base_color.a, 0.0, 1.0);
-        base_color.a = textures[material.grayscale_palette_texture].SampleLevel(sampler, Vec2(x, y), 0.0).a;
+        base_color.a = textures[material.grayscale_palette_texture].SampleLevel(clamped_sampler, Vec2(x, y), 0.0).a;
     }
 
     if ((material.flags & MATERIAL_FLAGS_UNLIT) != 0) {
