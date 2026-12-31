@@ -4,13 +4,16 @@ use openfo4_common::components::Transform;
 use openfo4_core::ecs::{Entity, World};
 use openfo4_core_pipeline::entities::ObjectHandle;
 use openfo4_game::shared::SharedState;
-use openfo4_game::systems::equipment::Equipment;
+use openfo4_game::systems::attachments::Attachments;
 use openfo4_tracing::trace_span;
 
 pub fn mesh_skinning(world: &World, objects: &HashMap<Entity, ObjectHandle>, shared: &SharedState) {
     let _span = trace_span!("mesh_skinning").entered();
 
-    for (skeleton, equipment) in world.query::<(&SkeletonInstance, &mut Equipment)>().iter() {
+    for (skeleton, attachments) in world
+        .query::<(&SkeletonInstance, &mut Attachments)>()
+        .iter()
+    {
         let mut bone_transforms = HashMap::with_capacity(skeleton.skeleton.bones().len());
         for bone in skeleton.skeleton.bones() {
             let bind_pose = skeleton.skeleton.bind_pose(bone.id).unwrap();
@@ -21,7 +24,7 @@ pub fn mesh_skinning(world: &World, objects: &HashMap<Entity, ObjectHandle>, sha
             bone_transforms.insert(bone.id, transform);
         }
 
-        for skin in equipment.items().map(|v| v.skins()).flatten() {
+        for skin in attachments.skins() {
             let Some(handle) = objects.get(&skin.entity) else {
                 continue;
             };

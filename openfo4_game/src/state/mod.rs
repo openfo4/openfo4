@@ -303,7 +303,7 @@ impl GameState {
         drive_animations(&self.world, &mut self.event_bus, &self.pool.compute);
 
         bounce_animation_events(&mut self.event_bus);
-        animation::sync_skeleton_anchors(&mut self.world);
+        systems::attachments::sync_skeleton_anchors(&mut self.world);
 
         handle_weapon_fire_requests(
             &mut self.world,
