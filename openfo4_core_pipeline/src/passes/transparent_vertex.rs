@@ -44,6 +44,7 @@ pub struct TransparentVertexPass {
     color_pipeline: Mutex<Pipeline>,
     blend_pipeline: Mutex<Pipeline>,
     linear_sampler: Sampler,
+    clamped_sampler: Sampler,
 }
 
 impl TransparentVertexPass {
@@ -160,6 +161,11 @@ impl TransparentVertexPass {
                         kind: DescriptorType::Sampler,
                     },
                     PipelineBinding {
+                        name: "clamped_sampler",
+                        stages: ShaderStages::FRAGMENT,
+                        kind: DescriptorType::Sampler,
+                    },
+                    PipelineBinding {
                         name: "scene",
                         stages: ShaderStages::FRAGMENT,
                         kind: DescriptorType::Uniform,
@@ -252,6 +258,15 @@ impl TransparentVertexPass {
                 address_mode_u: AddressMode::Repeat,
                 address_mode_v: AddressMode::Repeat,
                 address_mode_w: AddressMode::Repeat,
+                mag_filter: FilterMode::Linear,
+                min_filter: FilterMode::Linear,
+                mipmap_filter: FilterMode::Linear,
+                compare: None,
+            }),
+            clamped_sampler: queue.create_sampler(&SamplerDescriptor {
+                address_mode_u: AddressMode::ClampToEdge,
+                address_mode_v: AddressMode::ClampToEdge,
+                address_mode_w: AddressMode::ClampToEdge,
                 mag_filter: FilterMode::Linear,
                 min_filter: FilterMode::Linear,
                 mipmap_filter: FilterMode::Linear,
@@ -398,6 +413,11 @@ impl TransparentVertexPass {
                 BindingResource::TextureArray(&textures),
             );
             pass.set("sampler", ShaderStages::FRAGMENT, &self.linear_sampler);
+            pass.set(
+                "clamped_sampler",
+                ShaderStages::FRAGMENT,
+                &self.clamped_sampler,
+            );
             pass.set("scene", ShaderStages::FRAGMENT, &ambient);
 
             abuffer = ctx.queue.create_buffer(&BufferDescriptor {

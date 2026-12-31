@@ -14,6 +14,8 @@ var t_lut: texture_2d<f32>;
 fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
     var color = textureSample(t_texture, t_sampler, in.uv).rgb;
 
+    color = max(color, vec3<f32>(0.0));
+
     color = tonemap(color);
     // The LUT is already gamma corrected.
     color = fo4_lut(color);
