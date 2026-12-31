@@ -259,7 +259,7 @@ func sample_material(material: Material, uv: Gradient, vert_color: Vec4, normal:
     if ((material.flags & MATERIAL_FLAGS_GRAYSCALE_COLOR) != 0) {
         let x = clamp(base_color_texture.g, 0.0, 1.0);
         let y = clamp(material.grayscale_palette_scale - (1.0 - vert_color.r), 0.0, 1.0);
-        base_color =  textures[NonUniformResourceIndex(material.grayscale_palette_texture)].SampleLevel(sampler, Vec2(x, y), 0.0);
+        base_color =  textures[NonUniformResourceIndex(material.grayscale_palette_texture)].SampleLevel(clamped_sampler, Vec2(x, y), 0.0);
     }
 
     let specular_strength = material.specular_strength * sample_material_texture(material.specular_glossiness_texture, uv).r;

@@ -85,6 +85,11 @@ impl TransparentForwardPass {
                         kind: DescriptorType::Sampler,
                     },
                     PipelineBinding {
+                        name: "clamped_sampler",
+                        stages: ShaderStages::FRAGMENT,
+                        kind: DescriptorType::Sampler,
+                    },
+                    PipelineBinding {
                         name: "base_out_instance",
                         stages: ShaderStages::VERTEX,
                         kind: DescriptorType::Uniform,
@@ -182,6 +187,11 @@ impl TransparentForwardPass {
             BindingResource::TextureArray(params.textures),
         );
         pass.set("sampler", ShaderStages::FRAGMENT, params.sampler);
+        pass.set(
+            "clamped_sampler",
+            ShaderStages::FRAGMENT,
+            params.clamped_sampler,
+        );
         pass.set(
             "base_out_instance",
             ShaderStages::VERTEX,

@@ -181,6 +181,7 @@ impl MainPass {
                     textures: &textures,
                     sampler: &self.linear_sampler,
                     base_out_instance: instances_out_offset as u32,
+                    clamped_sampler: &self.clamped_sampler,
                 },
             );
 
@@ -208,6 +209,7 @@ impl MainPass {
                     depth_load_op,
                     instances_out,
                     base_out_instance: instances_out_offset as u32,
+                    clamped_sampler: &self.clamped_sampler,
                 },
             );
         }

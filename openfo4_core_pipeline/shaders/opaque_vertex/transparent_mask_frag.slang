@@ -6,6 +6,7 @@ StructuredBuffer<InstanceOut> instances;
 StructuredBuffer<Material> materials;
 Texture2D<Vec4>[] textures;
 SamplerState sampler;
+SamplerState clamped_sampler;
 
 struct Input {
     vector<f32, 4> clip_position: SV_Position;
@@ -30,7 +31,7 @@ func main(input: Input) -> Output {
     if ((material.flags & MATERIAL_FLAGS_GRAYSCALE_ALPHA) != 0) {
         let x = clamp(base_color_texture, 0.0, 1.0);
         let y = clamp(alpha, 0.0, 1.0);
-        alpha = textures[material.grayscale_palette_texture].SampleLevel(sampler, Vec2(x, y), 0.0).a;
+        alpha = textures[material.grayscale_palette_texture].SampleLevel(clamped_sampler, Vec2(x, y), 0.0).a;
     }
 
     if (alpha < material.alpha_mask) {
