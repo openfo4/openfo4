@@ -55,11 +55,28 @@ impl EquipmentSystem {
                 continue;
             };
 
+            let mut equipment = Equipment::default();
+
             for (slot, item) in inventory.items() {
-                if item.equipped {
-                    visibility_changed.insert((entity, slot));
+                if !item.equipped {
+                    continue;
                 }
+
+                let prev = equipment.items.insert(slot, State::default());
+                debug_assert!(prev.is_none());
+
+                equipment
+                    .visibility
+                    .add(item.visibility.clone(), slot, |key, slots| {
+                        let state = equipment.items.get_mut(&key).unwrap();
+                        state.visible.clear();
+                        state.visible.extend(slots);
+                        visibility_changed.insert((entity, key));
+                    });
             }
+
+            let prev = self.entities.insert(entity, equipment);
+            debug_assert!(prev.is_none());
         }
 
         for entity in world.component_removed::<EquipmentVisible>() {
@@ -99,9 +116,17 @@ impl EquipmentSystem {
                 continue;
             };
 
-            let equipment = self.entities.entry(event.actor).or_default();
-            let prev = equipment.items.insert(event.slot, State::default());
-            debug_assert!(prev.is_none());
+            let equipment = self.entities.get_mut(&event.actor).unwrap();
+
+            // If `EquipmentVisible` was added in the same frame as the item
+            // was equipped we have already added it.
+            if equipment
+                .items
+                .try_insert(event.slot, State::default())
+                .is_err()
+            {
+                continue;
+            }
 
             equipment
                 .visibility
