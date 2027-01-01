@@ -1,12 +1,14 @@
 use openfo4_egui::egui::{CollapsingHeader, Context, ScrollArea, Window};
 use openfo4_game::state::GameState;
 
+use crate::render::RenderState;
+
 #[derive(Clone, Debug, Default)]
 pub struct State {
     filter: String,
 }
 
-pub fn draw_objects(ctx: &Context, game: &GameState, state: &mut State) {
+pub fn draw_objects(ctx: &Context, game: &GameState<RenderState>, state: &mut State) {
     let objects = game.executor.objects();
     let engine = game.executor.engine();
 

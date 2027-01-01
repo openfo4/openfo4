@@ -13,6 +13,8 @@ use openfo4_game::state::GameState;
 use openfo4_game::systems::inventory::AddItemEventAsync;
 use openfo4_game::systems::time::GameTime;
 
+use crate::render::RenderState;
+
 #[derive(Clone, Debug, Default)]
 pub struct ConsoleState {
     open: bool,
@@ -20,7 +22,7 @@ pub struct ConsoleState {
     response: String,
 }
 
-pub fn draw_console(ctx: &Context, state: &mut ConsoleState, game: &mut GameState) {
+pub fn draw_console(ctx: &Context, state: &mut ConsoleState, game: &mut GameState<RenderState>) {
     Window::new("Console").show(ctx, |ui| {
         ui.text_edit_singleline(&mut state.text);
 
@@ -34,7 +36,7 @@ pub fn draw_console(ctx: &Context, state: &mut ConsoleState, game: &mut GameStat
     });
 }
 
-fn execute_command(cmd: &str, game: &mut GameState) -> Option<String> {
+fn execute_command(cmd: &str, game: &mut GameState<RenderState>) -> Option<String> {
     let tokens: Vec<&str> = cmd.split(" ").filter(|v| !v.is_empty()).collect();
 
     match tokens.get(0).copied()? {
@@ -174,7 +176,7 @@ impl Display for IdOrName<'_> {
 }
 
 async fn center_on_cell(
-    game: &mut GameState,
+    game: &mut GameState<RenderState>,
     cell: IdOrName<'_>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let cell = match cell {

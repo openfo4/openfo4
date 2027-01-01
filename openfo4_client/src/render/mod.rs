@@ -1,15 +1,16 @@
 pub mod physics_debug;
 mod skinning;
 
+use std::cell::Cell;
+use std::cell::RefCell;
 use std::sync::Arc;
 
 use glam::UVec2;
 use hashbrown::HashMap;
-use hashbrown::HashSet;
 use openfo4_common::components::AmbientLight as AmbientLightComp;
 use openfo4_common::components::DirectionalLight as DirectionalLightComp;
-use openfo4_common::components::GlobalTransform;
 use openfo4_common::components::PointLight as PointLightComp;
+use openfo4_common::components::Transform;
 use openfo4_core::ecs::{Entity, World};
 use openfo4_core_pipeline::camera::{Camera, Projection};
 use openfo4_core_pipeline::entities::{
@@ -34,16 +35,11 @@ pub struct RenderState {
     shared: Arc<SharedState>,
     // FIXME: worldspace cleanup,
     // for now we never destroy scenes when all entities are dropped.
-    worldspaces: HashMap<WorldSpace, SceneHandle>,
+    worldspaces: RefCell<HashMap<WorldSpace, SceneHandle>>,
 
-    ambient_lights: HashMap<Entity, LightHandle>,
-    directional_lights: HashMap<Entity, LightHandle>,
-    point_lights: HashMap<Entity, LightHandle>,
     objects: HashMap<Entity, ObjectHandle>,
 
-    pub gizmos: Gizmos,
-
-    pub camera: Option<CameraHandle>,
+    pub camera: Cell<Option<CameraHandle>>,
 }
 
 impl RenderState {
@@ -52,7 +48,6 @@ impl RenderState {
         target: RenderTarget,
         shared: Arc<SharedState>,
         entities: Entities,
-        gizmos: Gizmos,
     ) -> Self {
         Self {
             entities,
@@ -61,224 +56,40 @@ impl RenderState {
             target_size: UVec2::ZERO,
             objects: HashMap::new(),
             shared,
-            gizmos,
-            worldspaces: HashMap::default(),
-            ambient_lights: HashMap::new(),
-            directional_lights: HashMap::new(),
-            point_lights: HashMap::new(),
-            camera: None,
+            worldspaces: RefCell::new(HashMap::default()),
+            camera: Cell::new(None),
         }
     }
 
     pub fn render(&mut self) {
-        self.gizmos.swap_buffers();
         self.renderer.render();
     }
 
-    pub fn sync(&mut self, world: &World, camera: Option<&CameraState>) {
+    pub fn sync(&self, world: &World, gizmos: &Gizmos, camera: Option<&CameraState>) {
         let _span = trace_span!("RenderState::sync").entered();
 
-        self.camera = None;
+        self.camera.set(None);
         if let Some(cam) = camera {
             let scene = self
                 .worldspaces
+                .borrow_mut()
                 .entry(cam.worldspace)
-                .or_insert_with(|| self.entities.create_scene());
+                .or_insert_with(|| self.entities.create_scene())
+                .clone();
 
             let mut camera = Camera {
                 transform: cam.transform,
                 projection: Projection::default(),
                 target: self.target,
-                scene: scene.clone(),
+                scene,
             };
             camera.projection.fov = cam.fov;
             camera.update_aspect_ratio(self.target_size);
 
             let handle = self.entities.create_camera(camera.clone());
 
-            self.camera = Some(handle);
-            self.gizmos.update_camera(camera);
-        }
-
-        for entity in world.component_removed::<GlobalTransform>() {
-            self.directional_lights.remove(&entity);
-            self.point_lights.remove(&entity);
-            self.objects.remove(&entity);
-        }
-
-        for entity in world.component_removed::<WorldSpace>() {
-            self.ambient_lights.remove(&entity);
-            self.directional_lights.remove(&entity);
-            self.point_lights.remove(&entity);
-            self.objects.remove(&entity);
-        }
-
-        for entity in world.component_removed::<AmbientLightComp>() {
-            self.ambient_lights.remove(&entity);
-        }
-
-        for entity in world.component_removed::<DirectionalLightComp>() {
-            self.directional_lights.remove(&entity);
-        }
-
-        for entity in world.component_removed::<PointLightComp>() {
-            self.point_lights.remove(&entity);
-        }
-
-        for entity in world.component_removed::<Object>() {
-            self.objects.remove(&entity);
-        }
-
-        // Ambient lights
-        {
-            let view = world.view::<(&WorldSpace, &AmbientLightComp)>();
-
-            for entity in world
-                .component_added::<WorldSpace>()
-                .chain(world.component_changed::<WorldSpace>())
-                .chain(world.component_added::<AmbientLightComp>())
-                .chain(world.component_changed::<AmbientLightComp>())
-            {
-                let Some((worldspace, light)) = view.get(entity) else {
-                    continue;
-                };
-
-                let scene = self
-                    .worldspaces
-                    .entry(*worldspace)
-                    .or_insert_with(|| self.entities.create_scene());
-
-                let handle = self.entities.create_light(Light::Ambient(AmbientLight {
-                    scene: scene.clone(),
-                    brightness: light.brightness,
-                    top: light.top,
-                    bottom: light.bottom,
-                    left: light.left,
-                    right: light.right,
-                    front: light.front,
-                    back: light.back,
-                }));
-
-                self.ambient_lights.insert(entity, handle);
-            }
-        }
-
-        // Directional lights
-        {
-            let view = world.view::<(&GlobalTransform, &WorldSpace, &DirectionalLightComp)>();
-
-            for entity in world
-                .component_added::<GlobalTransform>()
-                .chain(world.component_changed::<GlobalTransform>())
-                .chain(world.component_added::<WorldSpace>())
-                .chain(world.component_changed::<WorldSpace>())
-                .chain(world.component_added::<DirectionalLightComp>())
-                .chain(world.component_changed::<DirectionalLightComp>())
-            {
-                let Some((transform, worldspace, light)) = view.get(entity) else {
-                    continue;
-                };
-
-                let scene = self
-                    .worldspaces
-                    .entry(*worldspace)
-                    .or_insert_with(|| self.entities.create_scene());
-
-                let handle = self
-                    .entities
-                    .create_light(Light::Directional(DirectionalLight {
-                        transform: transform.0,
-                        scene: scene.clone(),
-                        color: light.color,
-                        illuminance: light.illuminance,
-                    }));
-
-                self.directional_lights.insert(entity, handle);
-            }
-        }
-
-        // Point lights
-        {
-            let view = world.view::<(&GlobalTransform, &WorldSpace, &PointLightComp)>();
-
-            for entity in world
-                .component_added::<GlobalTransform>()
-                .chain(world.component_changed::<GlobalTransform>())
-                .chain(world.component_added::<WorldSpace>())
-                .chain(world.component_changed::<WorldSpace>())
-                .chain(world.component_added::<PointLightComp>())
-                .chain(world.component_changed::<PointLightComp>())
-            {
-                let Some((transform, worldspace, light)) = view.get(entity) else {
-                    continue;
-                };
-
-                let scene = self
-                    .worldspaces
-                    .entry(*worldspace)
-                    .or_insert_with(|| self.entities.create_scene());
-
-                let handle = self.entities.create_light(Light::Point(PointLight {
-                    color: light.color,
-                    intensity: light.intensity,
-                    radius: light.radius,
-                    transform: transform.0,
-                    scene: scene.clone(),
-                }));
-
-                self.point_lights.insert(entity, handle);
-            }
-        }
-
-        // Objects
-        {
-            let view = world.view::<(&GlobalTransform, &WorldSpace, &RenderObject)>();
-
-            let mut recreated = HashSet::new();
-
-            for entity in world
-                .component_added::<GlobalTransform>()
-                .chain(world.component_added::<WorldSpace>())
-                .chain(world.component_changed::<WorldSpace>())
-                .chain(world.component_added::<RenderObject>())
-                .chain(world.component_changed::<RenderObject>())
-            {
-                let Some((transform, worldspace, object)) = view.get(entity) else {
-                    continue;
-                };
-
-                let scene = self
-                    .worldspaces
-                    .entry(*worldspace)
-                    .or_insert_with(|| self.entities.create_scene());
-
-                let handle = self.entities.create_object(Object {
-                    transform: transform.0,
-                    mesh: object.mesh.clone(),
-                    material: object.material.clone(),
-                    scene: scene.clone(),
-                });
-                self.objects.insert(entity, handle);
-                recreated.insert(entity);
-            }
-
-            for entity in world.component_changed::<GlobalTransform>() {
-                // If the entity was already changed by other means, it will already
-                // have its transform updated.
-                if recreated.contains(&entity) {
-                    continue;
-                }
-
-                let Some((transform, _, _)) = view.get(entity) else {
-                    continue;
-                };
-
-                let Some(handle) = self.objects.get(&entity) else {
-                    continue;
-                };
-
-                self.entities.set_transform(handle, transform.0);
-            }
+            self.camera.set(Some(handle));
+            gizmos.update_camera(camera);
         }
 
         skinning::mesh_skinning(world, &self.objects, &self.shared);
@@ -290,5 +101,123 @@ impl RenderState {
         // to prevent it from already reading the next submission which
         // may still be incomplete.
         self.entities.barrier();
+    }
+}
+
+impl openfo4_game::render::Renderer for RenderState {
+    type ObjectId = ObjectHandle;
+    type LightId = LightHandle;
+
+    fn create_object(
+        &mut self,
+        entity: Entity,
+        transform: Transform,
+        worldspace: WorldSpace,
+        object: &RenderObject,
+    ) -> Self::ObjectId {
+        let scene = self
+            .worldspaces
+            .borrow_mut()
+            .entry(worldspace)
+            .or_insert_with(|| self.entities.create_scene())
+            .clone();
+
+        let handle = self.entities.create_object(Object {
+            transform,
+            mesh: object.mesh.clone(),
+            material: object.material.clone(),
+            scene,
+        });
+        self.objects.insert(entity, handle.clone());
+        handle
+    }
+
+    fn update_object_transform(&mut self, handle: &Self::ObjectId, transform: Transform) {
+        self.entities.set_transform(handle, transform);
+    }
+
+    fn destroy_object(&mut self, entity: Entity, handle: Self::ObjectId) {
+        self.objects.remove(&entity);
+        drop(handle);
+    }
+
+    fn create_ambient_light(
+        &mut self,
+        worldspace: WorldSpace,
+        light: AmbientLightComp,
+    ) -> Self::LightId {
+        let scene = self
+            .worldspaces
+            .borrow_mut()
+            .entry(worldspace)
+            .or_insert_with(|| self.entities.create_scene())
+            .clone();
+
+        self.entities.create_light(Light::Ambient(AmbientLight {
+            scene: scene.clone(),
+            brightness: light.brightness,
+            top: light.top,
+            bottom: light.bottom,
+            left: light.left,
+            right: light.right,
+            front: light.front,
+            back: light.back,
+        }))
+    }
+
+    fn destroy_ambient_light(&mut self, handle: Self::LightId) {
+        drop(handle);
+    }
+
+    fn create_directional_light(
+        &mut self,
+        transform: Transform,
+        worldspace: WorldSpace,
+        light: DirectionalLightComp,
+    ) -> Self::LightId {
+        let scene = self
+            .worldspaces
+            .borrow_mut()
+            .entry(worldspace)
+            .or_insert_with(|| self.entities.create_scene())
+            .clone();
+
+        self.entities
+            .create_light(Light::Directional(DirectionalLight {
+                transform,
+                scene: scene.clone(),
+                color: light.color,
+                illuminance: light.illuminance,
+            }))
+    }
+
+    fn destroy_directional_light(&mut self, handle: Self::LightId) {
+        drop(handle);
+    }
+
+    fn create_point_light(
+        &mut self,
+        transform: Transform,
+        worldspace: WorldSpace,
+        light: PointLightComp,
+    ) -> Self::LightId {
+        let scene = self
+            .worldspaces
+            .borrow_mut()
+            .entry(worldspace)
+            .or_insert_with(|| self.entities.create_scene())
+            .clone();
+
+        self.entities.create_light(Light::Point(PointLight {
+            color: light.color,
+            intensity: light.intensity,
+            radius: light.radius,
+            transform,
+            scene: scene.clone(),
+        }))
+    }
+
+    fn destroy_point_light(&mut self, handle: Self::LightId) {
+        drop(handle);
     }
 }

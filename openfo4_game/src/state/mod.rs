@@ -35,7 +35,7 @@ use crate::components::{Player, PlayerPerspective, WorldSpace};
 use crate::config::Config;
 use crate::interval::Interval;
 use crate::loader::FileLoader;
-use crate::render::despawn_expired;
+use crate::render::{RenderState, Renderer, despawn_expired};
 use crate::save::SaveDriver;
 use crate::shared::SharedState;
 use crate::state::anim_starter::AnimationSystem;
@@ -75,7 +75,10 @@ use crate::time::Time;
 pub const UPS: u32 = 60;
 
 /// The main simulation structure of a game world.
-pub struct GameState {
+pub struct GameState<R>
+where
+    R: Renderer,
+{
     pub world: World,
     shared: Arc<SharedState>,
     pub level: Level,
@@ -99,9 +102,13 @@ pub struct GameState {
     pool: TaskPoolSet,
     db: Arc<dyn SaveDriver>,
     terrain: TerrainManager,
+    render: RenderState<R>,
 }
 
-impl GameState {
+impl<R> GameState<R>
+where
+    R: Renderer,
+{
     pub async fn new(
         shared: Arc<SharedState>,
         pool: TaskPoolSet,
@@ -110,6 +117,7 @@ impl GameState {
         config: Config,
         audio: AudioManager,
         db: impl SaveDriver,
+        renderer: R,
     ) -> Self {
         let db = Arc::new(db);
 
@@ -219,6 +227,7 @@ impl GameState {
             ai,
             db,
             terrain,
+            render: RenderState::new(renderer),
         }
     }
 
@@ -342,6 +351,11 @@ impl GameState {
 
         self.executor
             .pump_events(&mut self.world, &mut self.event_bus);
+
+        self.render.update(&mut self.world);
+
+        self.world.clear_trackers();
+        self.event_bus.clear();
     }
 
     pub fn world(&self) -> &World {
@@ -354,6 +368,14 @@ impl GameState {
         }
 
         None
+    }
+
+    pub fn renderer(&self) -> &R {
+        &self.render.renderer
+    }
+
+    pub fn renderer_mut(&mut self) -> &mut R {
+        &mut self.render.renderer
     }
 
     /// Register an input from the given `actor`.
