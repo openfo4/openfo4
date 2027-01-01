@@ -141,6 +141,11 @@ where
         }
     }
 
+    /// Returns the key that will be returned on the next insertion.
+    pub fn next_key(&self) -> K {
+        K::from_index(self.next_free).unwrap()
+    }
+
     /// Inserts a new value into the [`Slab`] and returns the key to access it.
     pub fn insert(&mut self, value: V) -> K {
         self.try_insert(value).expect("Slab is full")
