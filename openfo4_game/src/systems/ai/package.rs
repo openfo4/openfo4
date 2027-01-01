@@ -111,7 +111,10 @@ impl PackageLoader {
                             PackageDataLocationValue::Self_ => {
                                 Value::Location(LocationValue::Self_)
                             }
-                            x => todo!("{:?}", x),
+                            x => {
+                                tracing::warn!("location value not implemented: {x:?}");
+                                Value::None
+                            }
                         }
                     }
                     PackageDataInputValue::SingleRef(target) => match target.value {
@@ -125,7 +128,10 @@ impl PackageLoader {
                             Value::Target(TargetValue::LinkedRef { keyword })
                         }
                         PackageTargetDataValue::Self_ => Value::Target(TargetValue::SelfActor),
-                        x => todo!("{:?}", x),
+                        x => {
+                            tracing::warn!("target value not implemented: {x:?}");
+                            Value::None
+                        }
                     },
                     PackageDataInputValue::TargetSelector(selector) => match selector.value {
                         PackageTargetDataValue::ObjectType(ty) => {
@@ -136,9 +142,15 @@ impl PackageLoader {
                             Value::Target(TargetValue::Reference { target })
                         }
                         PackageTargetDataValue::Self_ => Value::Target(TargetValue::SelfActor),
-                        x => todo!("{:?}", x),
+                        x => {
+                            tracing::warn!("target value not implemented: {x:?}");
+                            Value::None
+                        }
                     },
-                    x => todo!("{:?}", x),
+                    x => {
+                        tracing::warn!("package value not implemented: {x:?}");
+                        Value::None
+                    }
                 };
 
                 values.insert(index.index, value);
@@ -233,7 +245,10 @@ fn build_procedure_tree_recursive(
                 PackageProcedureId::UnlockDoors => Box::new(UnlockDoors::load(inputs)),
                 PackageProcedureId::Eat => Box::new(Eat::load(inputs)),
                 PackageProcedureId::Sandbox => Box::new(Sandbox::load(inputs)),
-                x => todo!("{:?}", x),
+                x => {
+                    tracing::warn!("procedure not implemented: {x:?}");
+                    Box::new(NullBehavior)
+                }
             }
         }
         PackageTreeBehavior::Sequence { children } => {
@@ -283,6 +298,7 @@ enum Value {
     F32(f32),
     Location(LocationValue),
     Target(TargetValue),
+    None,
 }
 
 impl Value {
@@ -598,4 +614,15 @@ impl Behavior for GeneralBehaviors {
             bh.finish(ctx);
         }
     }
+}
+
+#[derive(Debug)]
+struct NullBehavior;
+
+impl Behavior for NullBehavior {
+    fn start(&mut self, _ctx: &mut Context<'_>) {}
+    fn update(&mut self, _ctx: &mut Context<'_>) -> Status {
+        Status::Success
+    }
+    fn finish(&mut self, _ctx: &mut Context<'_>) {}
 }
