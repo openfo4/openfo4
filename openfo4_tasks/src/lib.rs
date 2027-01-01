@@ -2,6 +2,7 @@ extern crate alloc;
 
 pub mod park;
 
+mod arc_waker;
 mod loom;
 mod scoped;
 mod task;
@@ -24,7 +25,7 @@ use task::RawTaskPtr;
 pub use task::Task;
 use waker::waker_create;
 
-pub use task_queue::TaskQueue;
+pub use task_queue::{FuturePool, TaskId, TaskQueue};
 
 #[derive(Debug)]
 pub struct TaskPool {
