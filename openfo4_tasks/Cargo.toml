@@ -8,12 +8,17 @@ publish = false
 workspace = true
 
 [dependencies]
+openfo4_common = { version = "0.1.0", path = "../openfo4_common" }
+
 crossbeam-queue = "0.3.12"
 atomic-waker = "1.1.2"
 
 futures-core = "0.3.31"
 futures-lite = "2.6.0"
 futures-util = { version = "0.3.31", default-features = false, features = ["alloc"] }
+
+[dev-dependencies]
+event-listener = "5.4.2"
 
 [target.'cfg(loom)'.dependencies]
 loom = "0.7.2"
