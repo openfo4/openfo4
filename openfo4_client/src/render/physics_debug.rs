@@ -14,6 +14,8 @@ use openfo4_game::systems::door::{AUTOLOAD_DOOR_RADIUS, Door};
 use openfo4_gizmos::Gizmos;
 use openfo4_physics::components::{Collider, ColliderShape};
 
+use crate::render::RenderState;
+
 const COLOR: Color = Color::RED;
 
 const HITSCAN_RAYCAST_LINE_HIT_COLOR: Color = Color::GREEN;
@@ -325,6 +327,6 @@ fn camera_worldspace(world: &World) -> Option<WorldSpace> {
     None
 }
 
-pub fn draw_physics_engine_objects(game: &mut GameState, gizmos: &Gizmos) {
+pub fn draw_physics_engine_objects(game: &mut GameState<RenderState>, gizmos: &Gizmos) {
     game.physics.render_debug(gizmos);
 }

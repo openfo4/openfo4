@@ -1,7 +1,7 @@
 use openfo4_egui::egui::Context;
 use openfo4_game::state::GameState;
-use openfo4_render::Renderer;
 
+use crate::render::RenderState;
 use crate::ui::console::ConsoleState;
 use crate::ui::debug::DebugState;
 use crate::ui::hud::HudState;
@@ -25,7 +25,7 @@ pub struct UiState {
     scripting: scripting::State,
 }
 
-pub fn draw_ui(ctx: &Context, state: &mut UiState, game: &mut GameState, renderer: &Renderer) {
+pub fn draw_ui(ctx: &Context, state: &mut UiState, game: &mut GameState<RenderState>) {
     debug::draw_debug_ui(ctx, &mut state.debug, &game.world);
     hud::draw_hud(ctx, &mut state.hud, &game.world, &mut game.event_bus);
     inventory::draw_inventory(ctx, &mut state.inventory, &game.world, &mut game.event_bus);
@@ -36,7 +36,7 @@ pub fn draw_ui(ctx: &Context, state: &mut UiState, game: &mut GameState, rendere
     }
 
     if state.debug.draw_gpu_memory_visualizer {
-        gpu::draw_gpu_memory_visualizer(ctx, renderer);
+        gpu::draw_gpu_memory_visualizer(ctx, &game.renderer().renderer);
     }
 
     dialogue::draw(ctx, game);
