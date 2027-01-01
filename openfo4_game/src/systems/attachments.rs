@@ -253,6 +253,7 @@ impl Attachments {
             attachments,
             skins,
             anchors: new_anchors,
+            parent,
         });
 
         for (parent, name) in attachment_parents {
@@ -273,7 +274,7 @@ impl Attachments {
     /// [`attach`]: Self::attach
     #[must_use = "The `CommandBuffer` must be applied"]
     pub fn detach(&mut self, root: Entity, key: AttachmentId) -> CommandBuffer {
-        if self.attachments.contains(key) {
+        if !self.attachments.contains(key) {
             return CommandBuffer::new();
         }
 
@@ -294,6 +295,14 @@ impl Attachments {
 
             for children in attachment.attachments.values() {
                 queue.extend(&children.attachments);
+            }
+
+            if let Some(parent) = attachment.parent
+                && let Some(parent) = self.attachments.get_mut(parent)
+            {
+                for pt in parent.attachments.values_mut() {
+                    pt.attachments.retain(|k| *k != key);
+                }
             }
         }
 
@@ -342,6 +351,8 @@ struct Attachment {
     attachments: HashMap<String, AttachmentPoint>,
     skins: Vec<SkinInstance>,
     anchors: Vec<AnchorId>,
+    /// The parent [`Attachment`] where this attachment is mounted.
+    parent: Option<AttachmentId>,
 }
 
 #[derive(Clone, Debug)]
