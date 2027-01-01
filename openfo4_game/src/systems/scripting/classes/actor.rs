@@ -493,13 +493,7 @@ fn equip_spell(
 /// ```text
 /// Function(bool abResetAI) native
 /// ```
-fn evaluate_package(
-    _caller: Caller<'_, State>,
-    _self_ptr: Object,
-    _ab_reset_ai: bool,
-) -> Result<(), Error> {
-    todo!()
-}
+fn evaluate_package(_caller: Caller<'_, State>, _self_ptr: Object, _reset_ai: bool) {}
 
 /// `GetBribeAmount`
 ///
