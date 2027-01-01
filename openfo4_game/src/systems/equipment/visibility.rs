@@ -183,7 +183,7 @@ struct State {
 mod tests {
     use hashbrown::{HashMap, HashSet};
 
-    use crate::systems::inventory::visibility::VisibilityTracker;
+    use crate::systems::equipment::visibility::VisibilityTracker;
     use crate::systems::inventory::{InventoryKey, ItemVisibilityFlags};
 
     fn expect(expect: &[(InventoryKey, HashSet<u32>)]) -> impl FnMut(InventoryKey, &HashSet<u32>) {

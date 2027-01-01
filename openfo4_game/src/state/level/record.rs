@@ -42,6 +42,7 @@ use crate::state::terrain::TerrainMeshDescriptor;
 use crate::systems::FacingDirection;
 use crate::systems::attachments::Attachments;
 use crate::systems::door::{Door, DoorState, PortalDoor};
+use crate::systems::equipment::EquipmentVisible;
 use crate::systems::global::GlobalProperties;
 use crate::systems::inventory::{Inventory, ItemStack};
 use crate::systems::lights::{LightFlicker, LightFlickerMode};
@@ -174,6 +175,7 @@ impl SpawnEntity {
 
         if let Some(scene) = actor_scene {
             scene.instantiate(world, entity);
+            world.insert_one(entity, EquipmentVisible).unwrap();
         }
 
         if let Some(data) = actor_data {
