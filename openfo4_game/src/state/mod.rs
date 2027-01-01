@@ -52,6 +52,7 @@ use crate::systems::animation_sync::{bounce_animation_events, update_animation_p
 use crate::systems::conditions::ConditionCompiler;
 use crate::systems::controller::{InputControllerMask, apply_player_movements};
 use crate::systems::door::DoorSystem;
+use crate::systems::equipment::EquipmentSystem;
 use crate::systems::furniture::{handle_furniture_activations, start_furniture_animation_events};
 use crate::systems::global::{
     Difficulty, GameRules, GameSettings, GlobalProperties, PlayTime, WeatherEvent,
@@ -103,6 +104,7 @@ where
     db: Arc<dyn SaveDriver>,
     terrain: TerrainManager,
     render: RenderState<R>,
+    equipment: EquipmentSystem,
 }
 
 impl<R> GameState<R>
@@ -199,6 +201,9 @@ where
             pool.deferred.clone(),
         );
 
+        let equipment =
+            EquipmentSystem::new(loader.clone(), asset_loader.clone(), pool.deferred.clone());
+
         Self {
             weather: WeatherSystem::new(loader.clone(), &asset_loader, &shared).await,
             inventory: InventorySystem::new(
@@ -228,6 +233,7 @@ where
             db,
             terrain,
             render: RenderState::new(renderer),
+            equipment,
         }
     }
 
@@ -296,6 +302,8 @@ where
             &mut self.event_bus,
             &mut self.executor,
         );
+        self.equipment
+            .process_equipment_events(&mut self.world, &mut self.event_bus);
 
         handle_furniture_activations(&mut self.world, &mut self.event_bus);
 

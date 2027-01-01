@@ -1,5 +1,3 @@
-mod visibility;
-
 use std::fmt::Debug;
 use std::num::NonZeroU64;
 use std::sync::Arc;
@@ -22,23 +20,18 @@ use crate::events::inventory::{
 };
 use crate::state::equipment::{EquipmentItemModels, load_item};
 use crate::state::esp::EspLoader;
-use crate::state::hardcoded::KEYWORD_FEMALE;
-use crate::state::npc::ObjectKeywords;
-use crate::systems::attachments::{AttachmentId, Attachments};
-use crate::systems::inventory::visibility::VisibilityTracker;
 use crate::systems::scripting::Executor;
 use crate::systems::scripting::loader::ScriptObject;
 use crate::systems::{PickupItemEvent, TransferItemEvent};
 
 /// Unique identifier for an item inside a container.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
-pub struct InventoryKey(usize);
+pub struct InventoryKey(pub(crate) usize);
 
 #[derive(Clone, Debug, Default)]
 pub struct Inventory {
     items: Slab<ItemStack>,
     by_id: HashMap<RecordId, Vec<usize>>,
-    visibility: VisibilityTracker,
 }
 
 impl Inventory {
@@ -113,7 +106,6 @@ pub struct ItemStack {
     pub base_keywords: HashSet<RecordId>,
     pub combined_keywords: HashSet<RecordId>,
     pub data: ItemData,
-    pub equipment_keys: Vec<AttachmentId>,
     pub equipment_slots: HashSet<u32>,
     pub script: Option<ScriptObject>,
     pub visibility: ItemVisibilityFlags,
@@ -458,14 +450,11 @@ impl InventorySystem {
 
             world.despawn_recursive(event.item);
         }
-
-        self.attach_ready_models(world);
     }
 
     fn handle_equip_unequip(&mut self, world: &mut World, events: &mut EventBus) {
         let mut unequip_conflicting_events = Vec::new();
         let mut items_equipped = Vec::new();
-        let mut visibility_changed = HashSet::new();
 
         for event in events.read::<EquipItemEvent>() {
             let Ok(mut inventory) = world.get::<&mut Inventory>(event.actor) else {
@@ -514,16 +503,6 @@ impl InventorySystem {
                     });
                 }
             }
-
-            let vis_flags = item.visibility.clone();
-            let inventory = &mut *inventory;
-            let items = &mut inventory.items;
-            inventory.visibility.add(vis_flags, key, |key, slots| {
-                let item = items.get_mut(key.0).unwrap();
-                item.visible.clear();
-                item.visible.extend(slots);
-                visibility_changed.insert((event.actor, key));
-            });
         }
 
         events.extend(unequip_conflicting_events);
@@ -553,108 +532,8 @@ impl InventorySystem {
                 actor: event.actor,
                 slot: event.item,
             });
-
-            let inventory = &mut *inventory;
-            let items = &mut inventory.items;
-            inventory.visibility.remove(event.item, |key, slots| {
-                let item = items.get_mut(key.0).unwrap();
-                item.visible.clear();
-                item.visible.extend(slots);
-                visibility_changed.insert((event.actor, key));
-            });
         }
 
         events.extend(items_unequipped);
-
-        for (entity, key) in visibility_changed {
-            let Ok(mut inventory) = world.get::<&mut Inventory>(entity) else {
-                continue;
-            };
-            let mut attachments = world.get::<&mut Attachments>(entity).unwrap();
-
-            let item = inventory.items.get_mut(key.0).unwrap();
-
-            if item.equipped {
-                let female = world
-                    .get::<&ObjectKeywords>(entity)
-                    .is_ok_and(|kw| kw.contains(KEYWORD_FEMALE));
-                let keywords = item.combined_keywords.clone();
-
-                let loader = self.loader.clone();
-                let esp_loader = self.esp_loader.clone();
-                let record = item.item;
-                let attachments = item.attachments.clone();
-                let visible = item.visible.clone();
-                self.tasks.push(self.pool.spawn(async move {
-                    let models = EquipmentItemModels::load(
-                        &loader,
-                        &esp_loader,
-                        record,
-                        &attachments,
-                        female,
-                        &visible,
-                        &keywords,
-                    )
-                    .await;
-                    (entity, key, models, visible)
-                }));
-            }
-
-            let keys = core::mem::take(&mut item.equipment_keys);
-            drop(inventory);
-
-            let mut cmd_bufs = Vec::new();
-            for key in keys {
-                let cmds = attachments.detach(entity, key);
-                cmd_bufs.push(cmds);
-            }
-
-            drop(attachments);
-            for mut cmds in cmd_bufs {
-                cmds.run_on(world);
-            }
-        }
-    }
-
-    fn attach_ready_models(&mut self, world: &mut World) {
-        let _span = trace_span!("InventorySystem::attach_ready_models").entered();
-
-        while let Some((entity, key, models, visible)) = self.tasks.pop() {
-            // Recheck that we still should attach the scene.
-            // The item may already be unequipped again.
-            let Ok(inventory) = world.get::<&Inventory>(entity) else {
-                continue;
-            };
-
-            let Some(item) = inventory.get(key) else {
-                continue;
-            };
-
-            if !item.equipped || item.visible != visible {
-                continue;
-            }
-
-            // This indicates that something was already attached to the item.
-            // This can happen if the item is rapidly equipped and unequipped,
-            // causing the scene to be loaded many times, but we must not
-            // attach more than one once.
-            if !item.equipment_keys.is_empty() {
-                continue;
-            }
-
-            drop(inventory);
-            let attached = models.attach_scene(world, entity);
-
-            let Ok(mut inventory) = world.get::<&mut Inventory>(entity) else {
-                continue;
-            };
-
-            let item = inventory.get_mut(key).unwrap();
-            item.equipment_keys = attached.keys;
-
-            if let ItemData::Weapon(weapon) = &mut item.data {
-                weapon.projectile_node = attached.projectile_node;
-            }
-        }
     }
 }

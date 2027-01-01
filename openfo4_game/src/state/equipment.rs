@@ -3,7 +3,7 @@ use std::time::Duration;
 
 use hashbrown::{HashMap, HashSet};
 use openfo4_asset::{AssetLoader, Handle};
-use openfo4_core::ecs::{Entity, World};
+use openfo4_core::ecs::{CommandBuffer, Entity, World};
 use openfo4_core::hierarchy::Children;
 use openfo4_core::path::DataPathBuf;
 use openfo4_core::record::RecordId;
@@ -283,11 +283,15 @@ impl EquipmentItemModels {
         }
     }
 
-    pub fn attach_scene(&self, world: &mut World, root: Entity) -> AttachedScenes {
+    pub fn attach_scene(
+        &self,
+        world: &World,
+        attachments: &mut Attachments,
+        root: Entity,
+    ) -> (AttachedScenes, CommandBuffer) {
         let _span = trace_span!("EquipmentItemModels::attach_scene").entered();
 
-        let mut attachments = world.get::<&mut Attachments>(root).unwrap();
-        let mut cmd_bufs = Vec::new();
+        let mut commands = CommandBuffer::new();
 
         let mut keys = HashMap::new();
         let mut children = HashMap::<_, Vec<_>>::new();
@@ -310,7 +314,7 @@ impl EquipmentItemModels {
 
             let (key, cmds) =
                 attachments.attach(root, world, scene, LoadNifFlags::GRAPHICS, parent_key);
-            cmd_bufs.push(cmds);
+            commands.extend([cmds]);
             keys.insert(index, key);
 
             if let Some(children) = children.remove(&index) {
@@ -330,27 +334,27 @@ impl EquipmentItemModels {
             }
         });
 
-        drop(attachments);
-        for mut cmds in cmd_bufs {
-            cmds.run_on(world);
-        }
-
-        // Copy worldspace to all new entities.
-        // This is required for them to get rendered correctly.
-        if let Ok(worldspace) = world.get::<&WorldSpace>(root).map(|v| *v) {
-            let mut queue = vec![root];
-            while let Some(e) = queue.pop() {
-                world.insert_one(e, worldspace).unwrap();
-                if let Ok(children) = world.get::<&Children>(e) {
-                    queue.extend(&children.0);
+        commands.queue(move |world| {
+            // Copy worldspace to all new entities.
+            // This is required for them to get rendered correctly.
+            if let Ok(worldspace) = world.get::<&WorldSpace>(root).map(|v| *v) {
+                let mut queue = vec![root];
+                while let Some(e) = queue.pop() {
+                    world.insert_one(e, worldspace).unwrap();
+                    if let Ok(children) = world.get::<&Children>(e) {
+                        queue.extend(&children.0);
+                    }
                 }
             }
-        }
+        });
 
-        AttachedScenes {
-            keys: keys.into_values().collect(),
-            projectile_node,
-        }
+        (
+            AttachedScenes {
+                keys: keys.into_values().collect(),
+                projectile_node,
+            },
+            commands,
+        )
     }
 }
 
