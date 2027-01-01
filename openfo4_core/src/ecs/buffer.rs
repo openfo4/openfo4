@@ -2,6 +2,7 @@ use crate::WorldExt;
 use crate::ecs::{Bundle, Component, DynamicBundle, Entity, World};
 
 /// A buffer to record changes to a [`World`].
+#[must_use = "The CommandBuffer must be applied on a World to have an effect"]
 pub struct CommandBuffer {
     events: Vec<Event>,
 }
@@ -126,6 +127,28 @@ impl CommandBuffer {
 
     pub fn add_children(&mut self, parent: Entity, children: Entity) {
         self.queue(move |world| world.add_children(parent, children));
+    }
+}
+
+impl Extend<Self> for CommandBuffer {
+    fn extend<I>(&mut self, iter: I)
+    where
+        I: IntoIterator<Item = Self>,
+    {
+        for buf in iter {
+            self.events.extend(buf.events);
+        }
+    }
+}
+
+impl FromIterator<Self> for CommandBuffer {
+    fn from_iter<I>(iter: I) -> Self
+    where
+        I: IntoIterator<Item = Self>,
+    {
+        let mut buf = CommandBuffer::new();
+        buf.extend(iter);
+        buf
     }
 }
 
