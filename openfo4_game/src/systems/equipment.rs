@@ -50,6 +50,46 @@ impl EquipmentSystem {
         let mut commands = CommandBuffer::new();
         let mut visibility_changed = HashSet::new();
 
+        for entity in world.component_added::<EquipmentVisible>() {
+            let Some((inventory, _, _, _)) = view.get_mut(entity) else {
+                continue;
+            };
+
+            for (slot, item) in inventory.items() {
+                if item.equipped {
+                    visibility_changed.insert((entity, slot));
+                }
+            }
+        }
+
+        for entity in world.component_removed::<EquipmentVisible>() {
+            // Removed and re-added in the same frame.
+            if view.contains(entity) {
+                continue;
+            }
+
+            let Some(equipment) = self.entities.remove(&entity) else {
+                continue;
+            };
+
+            for item in equipment.items.into_values() {
+                match item.attachment {
+                    Some(Attachment::Visible(keys)) => {
+                        if let Some((_, mut attachments, _, _)) = view.get_mut(entity) {
+                            for key in keys {
+                                let cmds = attachments.detach(entity, key);
+                                commands.extend([cmds]);
+                            }
+                        }
+                    }
+                    Some(Attachment::Loading(task)) => {
+                        self.tasks.remove(task);
+                    }
+                    _ => {}
+                }
+            }
+        }
+
         for event in events.read::<ItemEquippedEvent>() {
             let Some((inventory, _, _, _)) = view.get_mut(event.actor) else {
                 continue;
@@ -74,11 +114,9 @@ impl EquipmentSystem {
         }
 
         for event in events.read::<ItemUnequippedEvent>() {
-            let Some((_, mut attachments, _, _)) = view.get_mut(event.actor) else {
+            let Some(equipment) = self.entities.get_mut(&event.actor) else {
                 continue;
             };
-
-            let equipment = self.entities.get_mut(&event.actor).unwrap();
 
             equipment.visibility.remove(event.slot, |key, slots| {
                 let item = equipment.items.get_mut(&key).unwrap();
@@ -93,52 +131,17 @@ impl EquipmentSystem {
 
             match state.attachment {
                 Some(Attachment::Visible(keys)) => {
-                    for key in keys {
-                        let cmds = attachments.detach(event.actor, key);
-                        commands.extend([cmds]);
+                    if let Some((_, mut attachments, _, _)) = view.get_mut(event.actor) {
+                        for key in keys {
+                            let cmds = attachments.detach(event.actor, key);
+                            commands.extend([cmds]);
+                        }
                     }
                 }
                 Some(Attachment::Loading(task)) => {
                     self.tasks.remove(task);
                 }
                 None => {}
-            }
-        }
-
-        for entity in world.component_added::<EquipmentVisible>() {
-            let Some((inventory, _, _, _)) = view.get_mut(entity) else {
-                continue;
-            };
-
-            for (slot, item) in inventory.items() {
-                if item.equipped {
-                    visibility_changed.insert((entity, slot));
-                }
-            }
-        }
-
-        for entity in world.component_removed::<EquipmentVisible>() {
-            let Some(equipment) = self.entities.remove(&entity) else {
-                continue;
-            };
-
-            let Some((_, mut attachments, _, _)) = view.get_mut(entity) else {
-                continue;
-            };
-
-            for item in equipment.items.into_values() {
-                match item.attachment {
-                    Some(Attachment::Visible(keys)) => {
-                        for key in keys {
-                            let cmds = attachments.detach(entity, key);
-                            commands.extend([cmds]);
-                        }
-                    }
-                    Some(Attachment::Loading(task)) => {
-                        self.tasks.remove(task);
-                    }
-                    _ => {}
-                }
             }
         }
 
