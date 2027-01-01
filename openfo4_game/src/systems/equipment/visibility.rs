@@ -21,6 +21,8 @@ impl VisibilityTracker {
     where
         F: FnMut(InventoryKey, &HashSet<u32>),
     {
+        debug_assert!(!self.items.contains_key(&key), "cannot add an item twice");
+
         let mut conflicts = HashSet::new();
         for slot in &item.slots {
             if let Some(others) = self.slots.get(slot) {
