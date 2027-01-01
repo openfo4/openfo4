@@ -150,20 +150,18 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
 
-    let game = futures_lite::future::block_on(create_game(shared.clone(), pool, config, contents));
     let state = RenderState::new(
         renderer,
         RenderTarget::Window(window),
-        shared,
+        shared.clone(),
         entities,
-        gizmos,
     );
+    let game = futures_lite::future::block_on(create_game(shared, pool, config, contents, state));
 
     let camera = CameraState::new(&game.world);
 
     let app = App {
         game,
-        state,
         size: UVec2::ZERO,
         egui_ctx,
         ui_state: ui::UiState::default(),
@@ -174,6 +172,7 @@ fn main() -> ExitCode {
         camera,
         window,
         cursor_grabbed: false,
+        gizmos,
     };
 
     wm.run(app);
@@ -185,7 +184,8 @@ async fn create_game(
     pool: TaskPoolSet,
     config: Config,
     contents: DataDirectoryContents,
-) -> GameState {
+    renderer: RenderState,
+) -> GameState<RenderState> {
     let mut loader = EspLoaderBuilder::new();
     loader.set_hardcoded(hardcoded::load_hardcoded_forms());
     loader.set_hardcoded_parents(hardcoded::load_hardcoded_parents());
@@ -224,6 +224,7 @@ async fn create_game(
         config,
         audio,
         MemorySaveDriver::default(),
+        renderer,
     )
     .await;
     spawn_player(&mut game).await;
@@ -231,7 +232,7 @@ async fn create_game(
     game
 }
 
-async fn spawn_player(game: &mut GameState) {
+async fn spawn_player(game: &mut GameState<RenderState>) {
     let start_x = std::env::var("OF4_SX")
         .unwrap_or("-13".to_owned())
         .parse()
@@ -280,8 +281,7 @@ async fn spawn_player(game: &mut GameState) {
 }
 
 struct App {
-    game: GameState,
-    state: RenderState,
+    game: GameState<RenderState>,
     size: UVec2,
     egui_ctx: EguiContext,
     ui_state: ui::UiState,
@@ -292,23 +292,26 @@ struct App {
     camera: Option<CameraState>,
     window: WindowId,
     cursor_grabbed: bool,
+    gizmos: Gizmos,
 }
 
 impl openfo4_window::App for App {
     fn handle_event(&mut self, ctx: WindowManagerContext<'_>, event: WindowEvent) {
+        let renderer = self.game.renderer_mut();
+
         match event.clone() {
             WindowEvent::WindowCreated(event) => {
                 if let Some(window) = ctx.windows.state(event.window) {
-                    self.state.renderer.create(event.window, window.clone());
+                    renderer.renderer.create(event.window, window.clone());
                 }
             }
             WindowEvent::WindowResized(event) => {
-                self.state.renderer.resize(event.window, event.size());
-                self.state.target_size = event.size();
+                renderer.renderer.resize(event.window, event.size());
+                renderer.target_size = event.size();
                 self.size = event.size();
             }
             WindowEvent::WindowDestroyed(event) => {
-                self.state.renderer.destroy(event.window);
+                renderer.renderer.destroy(event.window);
             }
             _ => (),
         }
@@ -354,14 +357,8 @@ impl openfo4_window::App for App {
     fn update(&mut self, ctx: WindowManagerContext<'_>) {
         let window = ctx.windows.state(self.window).unwrap();
 
-        self.egui_ctx.draw(|ctx| {
-            ui::draw_ui(
-                ctx,
-                &mut self.ui_state,
-                &mut self.game,
-                &self.state.renderer,
-            )
-        });
+        self.egui_ctx
+            .draw(|ctx| ui::draw_ui(ctx, &mut self.ui_state, &mut self.game));
 
         let inputs = self.keymap.process(self.key_events.drain(..));
         if let Some(player) = self.game.get_player() {
@@ -397,59 +394,58 @@ impl openfo4_window::App for App {
             camera.update(&mut self.game);
         }
 
-        self.state.sync(self.game.world(), self.camera.as_ref());
+        self.game
+            .renderer()
+            .sync(&self.game.world, &self.gizmos, self.camera.as_ref());
 
         if self.ui_state.debug.draw_colliders {
-            draw_colliers(self.game.world(), &self.state.gizmos);
+            draw_colliers(self.game.world(), &self.gizmos);
         }
 
         if self.ui_state.debug.draw_translations {
-            draw_translations(self.game.world(), &self.state.gizmos);
+            draw_translations(self.game.world(), &self.gizmos);
         }
 
         if self.ui_state.debug.draw_cell_boundaries {
-            draw_cell_boundaries(self.game.world(), &self.state.gizmos);
+            draw_cell_boundaries(self.game.world(), &self.gizmos);
         }
 
         if self.ui_state.debug.draw_skeletons {
-            draw_skeletons(self.game.world(), &self.state.gizmos);
+            draw_skeletons(self.game.world(), &self.gizmos);
         }
 
         if self.ui_state.debug.draw_light_markers {
-            draw_light_markers(self.game.world(), &self.state.gizmos);
+            draw_light_markers(self.game.world(), &self.gizmos);
         }
 
         if self.ui_state.debug.draw_hitscan_marker {
-            draw_hitscan_markers(self.game.world(), &self.state.gizmos);
+            draw_hitscan_markers(self.game.world(), &self.gizmos);
         }
 
         if self.ui_state.debug.draw_doors {
-            draw_doors(self.game.world(), &self.state.gizmos);
+            draw_doors(self.game.world(), &self.gizmos);
         }
 
         if self.ui_state.debug.draw_trigger_boxes {
-            draw_trigger_boxes(&self.game.world, &self.state.gizmos);
+            draw_trigger_boxes(&self.game.world, &self.gizmos);
         }
 
         if self.ui_state.debug.draw_navmesh {
-            draw_navmesh(&self.game.world, &self.game.ai, &self.state.gizmos);
+            draw_navmesh(&self.game.world, &self.game.ai, &self.gizmos);
         }
 
         if self.ui_state.debug.draw_planned_ai_agent_paths {
-            draw_planned_ai_agent_paths(&self.game.world, &self.game.ai, &self.state.gizmos);
+            draw_planned_ai_agent_paths(&self.game.world, &self.game.ai, &self.gizmos);
         }
 
         if self.ui_state.debug.draw_physics_objects {
-            draw_physics_engine_objects(&mut self.game, &self.state.gizmos);
+            draw_physics_engine_objects(&mut self.game, &self.gizmos);
         }
 
         self.ui_renderer.barrier();
 
-        self.state.render();
-
-        // FIXME: Don't leak this into main.
-        self.game.event_bus.clear();
-        self.game.world.clear_trackers();
+        self.gizmos.swap_buffers();
+        self.game.renderer_mut().render();
     }
 }
 

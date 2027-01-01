@@ -12,6 +12,7 @@ use openfo4_game::state::inputs::ActorInputEvent;
 use openfo4_game::systems::FacingDirection;
 
 use crate::input::InputEvent;
+use crate::render::RenderState;
 
 // Distances in CK units.
 const CAMERA_DISTANCE_MIN: f32 = 150.0;
@@ -66,7 +67,7 @@ impl CameraState {
         })
     }
 
-    pub fn update(&mut self, game: &mut GameState) {
+    pub fn update(&mut self, game: &mut GameState<RenderState>) {
         let world = &mut game.world;
 
         if self.freecam {
@@ -97,7 +98,7 @@ impl CameraState {
             .unwrap();
     }
 
-    pub fn send_input(&mut self, game: &mut GameState, event: InputEvent) -> bool {
+    pub fn send_input(&mut self, game: &mut GameState<RenderState>, event: InputEvent) -> bool {
         match event {
             InputEvent::Actor(ActorInputEvent::Move { direction, speed }) if self.freecam => {
                 self.transform.translation +=

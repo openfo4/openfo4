@@ -4,14 +4,11 @@ use std::time::Duration;
 use crossbeam::queue::SegQueue;
 use hashbrown::HashSet;
 use openfo4_animation::driver::AnimationDriver;
-use openfo4_animation::skeleton::{BoneId, SkeletonInstance};
+use openfo4_animation::skeleton::SkeletonInstance;
 use openfo4_animation::systems::update_animation;
 use openfo4_asset::AssetLoader;
-use openfo4_common::collections::slab::Slab;
-use openfo4_common::define_slab_key;
 use openfo4_core::ecs::{CommandBuffer, Entity, World};
 use openfo4_core::events::EventBus;
-use openfo4_core::hierarchy::Children;
 use openfo4_core::record::RecordId;
 use openfo4_esp::records::{SubgraphPerspective, SubgraphRole};
 use openfo4_tasks::TaskPool;
@@ -201,38 +198,6 @@ struct ActiveAnimationGraph {
     target_keywords: HashSet<RecordId>,
     role: SubgraphRole,
     perspective: SubgraphPerspective,
-}
-
-define_slab_key! {
-    pub struct AnchorId: usize;
-}
-
-#[derive(Clone, Debug)]
-pub struct SkeletonAnchor {
-    pub entity: Entity,
-    /// The bone ID where the entity is anchored.
-    pub bone: BoneId,
-}
-
-#[derive(Clone, Debug, Default)]
-pub struct SkeletonAnchors(pub Slab<AnchorId, SkeletonAnchor>);
-
-pub fn sync_skeleton_anchors(world: &mut World) {
-    let mut commands = CommandBuffer::new();
-
-    for (skeleton, anchors, children) in world
-        .query::<(&SkeletonInstance, &SkeletonAnchors, &Children)>()
-        .iter()
-    {
-        for anchor in anchors.0.values() {
-            debug_assert!(children.0.contains(&anchor.entity));
-
-            let transform = skeleton.transforms.global(anchor.bone);
-            commands.insert_one(anchor.entity, transform);
-        }
-    }
-
-    commands.run_on(world);
 }
 
 pub fn drive_animations(world: &World, events: &mut EventBus, compute_pool: &TaskPool) {

@@ -12,14 +12,18 @@ use hashbrown::HashMap;
 use openfo4_audio::AudioManager;
 use openfo4_audio::backend::{DefaultBackend, StubBackend};
 use openfo4_common::assert_approx_eq;
+use openfo4_common::components::{AmbientLight, DirectionalLight, PointLight, Transform};
+use openfo4_core::ecs::Entity;
 use openfo4_core::path::DataPathBuf;
 use openfo4_core::record::{ModuleId, RecordId};
 use openfo4_core_pipeline::entities::Entities;
 use openfo4_esp::records::Cell;
 use openfo4_esp::{FormId, Record, RecordChildren, RecordData, RecordHeaderFlags};
 use openfo4_game::TaskPoolSet;
+use openfo4_game::components::WorldSpace;
 use openfo4_game::config::Config;
 use openfo4_game::loader::FileLoader;
+use openfo4_game::render::{RenderObject, Renderer};
 use openfo4_game::save::MemorySaveDriver;
 use openfo4_game::shared::SharedState;
 use openfo4_game::state::GameState;
@@ -106,6 +110,7 @@ impl TestRunnerBuilder {
             Config::default(),
             audio,
             db.clone(),
+            StubRenderer,
         ));
 
         TestRunner { game, db }
@@ -113,7 +118,7 @@ impl TestRunnerBuilder {
 }
 
 pub struct TestRunner {
-    pub game: GameState,
+    pub game: GameState<StubRenderer>,
     pub db: Arc<MemorySaveDriver>,
 }
 
@@ -338,3 +343,53 @@ pub trait DefaultExt: Default {
 }
 
 impl<T: Default> DefaultExt for T {}
+
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash)]
+pub struct StubRenderer;
+
+impl Renderer for StubRenderer {
+    type ObjectId = ();
+    type LightId = ();
+
+    fn create_object(
+        &mut self,
+        _entity: Entity,
+        _transform: Transform,
+        _worldspace: WorldSpace,
+        _object: &RenderObject,
+    ) -> Self::ObjectId {
+    }
+
+    fn update_object_transform(&mut self, _id: &Self::ObjectId, _transform: Transform) {}
+
+    fn destroy_object(&mut self, _entity: Entity, _id: Self::ObjectId) {}
+
+    fn create_ambient_light(
+        &mut self,
+        _worldspace: WorldSpace,
+        _light: AmbientLight,
+    ) -> Self::LightId {
+    }
+
+    fn destroy_ambient_light(&mut self, _id: Self::LightId) {}
+
+    fn create_point_light(
+        &mut self,
+        _transform: Transform,
+        _worldspace: WorldSpace,
+        _light: PointLight,
+    ) -> Self::LightId {
+    }
+
+    fn destroy_point_light(&mut self, _id: Self::LightId) {}
+
+    fn create_directional_light(
+        &mut self,
+        _transform: Transform,
+        _worldspace: WorldSpace,
+        _light: DirectionalLight,
+    ) -> Self::LightId {
+    }
+
+    fn destroy_directional_light(&mut self, _id: Self::LightId) {}
+}
