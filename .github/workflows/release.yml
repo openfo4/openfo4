@@ -1,0 +1,58 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        os:
+        - ubuntu-latest
+        - windows-latest
+    runs-on: ${{ matrix.os }}
+    steps:
+    - uses: actions/checkout@v7
+      with:
+        submodules: recursive
+    - uses: dtolnay/rust-toolchain@stable
+    - run: rustup update stable --no-self-update && rustup default stable
+    - run: sudo apt-get update; sudo apt-get install --no-install-recommends libasound2-dev libudev-dev libwayland-dev libxkbcommon-dev
+      if: runner.os == 'linux'
+    - run: ./x.py
+    - uses: actions/upload-artifact@v7
+      with:
+        name: build-${{ matrix.os }}
+        path: |
+          build/*.zip
+          build/*.tar.gz
+        if-no-files-found: error
+        retention-days: 1
+        overwrite: true
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+
+    # To create our release
+    permissions:
+      contents: write
+
+    steps:
+    - name: Download build artifacts
+      uses: actions/download-artifact@v7
+      with:
+        path: artifacts
+        pattern: build-*
+        merge-multiple: true
+
+    - name: Create Release
+      env:
+        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      run: |
+        gh release crate "${GITHUB_REF_NAME}" \
+        artifacts/* \
+        --title "${GITHUB_REF_NAME}" \
+        --draft
