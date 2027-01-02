@@ -39,5 +39,8 @@ hashbrown = { workspace = true }
 futures-lite = "2.6.0"
 clap = { version = "4.5.54", features = ["derive"] }
 
+[build-dependencies]
+chrono = "0.4.38"
+
 [lints]
 workspace = true
