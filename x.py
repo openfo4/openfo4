@@ -19,6 +19,8 @@ from urllib.parse import urlparse
 # 755 permissions
 RWX_PERMS = stat.S_IRUSR | stat.S_IWUSR | stat.S_IXUSR | stat.S_IRGRP | stat.S_IXGRP | stat.S_IROTH | stat.S_IXOTH
 
+CARGO_ABOUT_VERSION = "0.9.3"
+
 def main():
     args = parse_args()
 
@@ -44,6 +46,14 @@ def main():
     shutil.copyfile(with_exe_suffix("target/release/openfo4_client"), build_dir + with_exe_suffix("/openfo4_client"))
     os.chmod(build_dir + with_exe_suffix("/openfo4_client"), RWX_PERMS)
 
+    generate_licenses(build_dir, tmpdir)
+    shutil.copyfile("LICENSE", f"{build_dir}/LICENSE")
+
+    # Licenses for rustc std and dependencies:
+    # https://github.com/rust-lang/rust/issues/67014#issuecomment-3066977642
+    rustc_licenses = run_command(["rustc", "--print", "sysroot"]).strip() + "/share/doc/rust/COPYRIGHT-library.html"
+    shutil.copyfile(rustc_licenses, f"{build_dir}/THIRDPARTYLICENSES_rust.html")
+
     if args.bundle_ffmpeg:
         download_ffmpeg(build_dir, tmpdir)
 
@@ -63,11 +73,13 @@ def run_command(args, cwd=None, env=None):
     if env is not None:
         env = {**os.environ, **env}
 
-    handle = subprocess.Popen(args, cwd=cwd, env=env)
-    status = handle.wait()
-    if status != 0:
+    output = subprocess.run(args, cwd=cwd, env=env, stdout=subprocess.PIPE)
+    if output.returncode != 0:
         print(f"command {cmd} exited with failure status code")
-        exit(status)
+        exit(output.returncode)
+
+    return output.stdout.decode()
+
 
 def with_exe_suffix(s: str) -> str:
     if os.name == "nt":
@@ -115,7 +127,7 @@ def download_ffmpeg(build_dir, tmpdir):
             with open(build_dir + "/ffmpeg.exe", 'wb') as f:
                 f.write(ffmpeg.read())
             
-            with open(build_dir + "/LICENSE_ffmpeg.txt", 'wb') as f:
+            with open(build_dir + "/THIRDPARTYLICENSES_ffmpeg.txt", 'wb') as f:
                 f.write(license.read())
 
     else:
@@ -126,7 +138,7 @@ def download_ffmpeg(build_dir, tmpdir):
             with open(build_dir + "/ffmpeg", 'wb') as f:
                 f.write(ffmpeg.read())
             
-            with open(build_dir + "/LICENSE_ffmpeg.txt", 'wb') as f:
+            with open(build_dir + "/THIRDPARTYLICENSES_ffmpeg.txt", 'wb') as f:
                 f.write(license.read())
 
 
@@ -161,6 +173,16 @@ def build_archive(dir, target):
     else:
         with tarfile.open(target, 'w:gz') as archive:
             archive.add(dir, arcname='')
+
+
+def generate_licenses(build_dir, tmpdir):
+    cargo_about_bin = tmpdir + with_exe_suffix("/bin/cargo-about")
+
+    if not Path(cargo_about_bin).is_file():
+        print("installing cargo-about")
+        run_command(["cargo", "install", "--root", tmpdir, "--features", "cli", "--locked", "--version", f"={CARGO_ABOUT_VERSION}", "cargo-about"])
+
+    run_command([cargo_about_bin, "generate", "about.hbs", "--output-file", f"{build_dir}/THIRDPARTYLICENSES"])
 
 
 def parse_args():
