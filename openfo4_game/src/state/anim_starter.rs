@@ -116,9 +116,14 @@ impl AnimationSystem {
                 let target = target.map(|target| {
                     futures_lite::future::block_on(executor.get_or_load(world, target))
                 });
-                let res = reaction
-                    .condition
-                    .eval(executor, world, event_bus, subject, target);
+                let res = reaction.condition.eval(
+                    executor,
+                    world,
+                    event_bus,
+                    subject,
+                    target,
+                    Default::default(),
+                );
 
                 tracing::trace!("condition for {} evaluated to {}", reaction.id, res);
                 if !res {

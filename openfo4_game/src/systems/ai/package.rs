@@ -36,7 +36,7 @@ use crate::systems::ai::package::use_weapon::UseWeapon;
 use crate::systems::ai::package::wait::Wait;
 use crate::systems::ai::shared::weapon::{DrawWeapon, EquipWeapon, SelectWeaponCriteria};
 use crate::systems::ai::{Behavior, Context, Status};
-use crate::systems::conditions::{CompiledCondition, ConditionCompiler};
+use crate::systems::conditions::{CompiledCondition, ConditionCompiler, EvalProps};
 
 #[derive(Debug)]
 pub struct PackageLoader {
@@ -189,7 +189,10 @@ impl PackageLoader {
 
         Ok(PackageBehavior {
             tree,
-            variables: VariableSet(Arc::new(Mutex::new(variables))),
+            variables: PackageVariableSet(Arc::new(VariablesInner {
+                vars: Mutex::new(variables),
+                indices: mappings,
+            })),
             condition,
             general: GeneralBehaviors::new(flags),
         })
@@ -292,7 +295,7 @@ trait Procedure {
 }
 
 #[derive(Clone, Debug)]
-enum Value {
+pub enum Value {
     Bool(bool),
     I32(i32),
     F32(f32),
@@ -309,6 +312,15 @@ impl Value {
         }
     }
 
+    pub const fn to_f32(self) -> Option<f32> {
+        match self {
+            Self::Bool(v) => Some(v as i32 as f32),
+            Self::I32(v) => Some(v as f32),
+            Self::F32(v) => Some(v),
+            _ => None,
+        }
+    }
+
     pub const fn to_location(self) -> Option<LocationValue> {
         match self {
             Self::Location(v) => Some(v),
@@ -318,7 +330,7 @@ impl Value {
 }
 
 #[derive(Clone, Debug)]
-enum LocationValue {
+pub enum LocationValue {
     /// The location of this specific reference.
     Reference { target: RecordId, radius: f32 },
     /// Any point within the cell.
@@ -428,20 +440,28 @@ impl TargetValue {
 }
 
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
-struct VariableId(usize);
+pub struct VariableId(usize);
 
 #[derive(Debug)]
 pub struct PackageBehavior {
     tree: Option<Box<dyn Behavior>>,
-    variables: VariableSet,
+    variables: PackageVariableSet,
     pub condition: CompiledCondition,
     general: GeneralBehaviors,
 }
 
 impl Behavior for PackageBehavior {
     fn is_valid(&mut self, ctx: &mut Context<'_>) -> bool {
-        self.condition
-            .eval_entity(ctx.executor, ctx.world, ctx.tx_events, ctx.entity, None)
+        self.condition.eval_entity(
+            ctx.executor,
+            ctx.world,
+            ctx.tx_events,
+            ctx.entity,
+            None,
+            EvalProps {
+                package_data: Some(self.variables.clone()),
+            },
+        )
     }
 
     fn start(&mut self, ctx: &mut Context<'_>) {
@@ -502,8 +522,18 @@ impl Conditional {
 
 impl Behavior for Conditional {
     fn is_valid(&mut self, ctx: &mut Context<'_>) -> bool {
-        self.condition
-            .eval_entity(ctx.executor, ctx.world, ctx.tx_events, ctx.entity, None)
+        let vars = ctx.data::<PackageVariableSet>();
+
+        self.condition.eval_entity(
+            ctx.executor,
+            ctx.world,
+            ctx.tx_events,
+            ctx.entity,
+            None,
+            EvalProps {
+                package_data: Some((*vars).clone()),
+            },
+        )
     }
 
     fn start(&mut self, ctx: &mut Context<'_>) {
@@ -526,17 +556,27 @@ impl Behavior for Conditional {
 }
 
 #[derive(Clone, Debug)]
-struct VariableSet(Arc<Mutex<Vec<Value>>>);
+pub struct PackageVariableSet(Arc<VariablesInner>);
 
-impl VariableSet {
+#[derive(Debug)]
+struct VariablesInner {
+    vars: Mutex<Vec<Value>>,
+    indices: HashMap<u8, VariableId>,
+}
+
+impl PackageVariableSet {
     pub fn get(&self, var: VariableId) -> Value {
-        let locked = self.0.lock();
+        let locked = self.0.vars.lock();
         locked[var.0].clone()
     }
 
     pub fn set(&self, var: VariableId, value: Value) {
-        let mut locked = self.0.lock();
+        let mut locked = self.0.vars.lock();
         locked[var.0] = value;
+    }
+
+    pub fn lookup(&self, index: u8) -> Option<VariableId> {
+        self.0.indices.get(&index).copied()
     }
 }
 

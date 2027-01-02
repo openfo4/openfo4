@@ -44,7 +44,7 @@ use crate::state::level::loader::{EntityLoader, EntityRef};
 use crate::systems::DeathStartEvent;
 use crate::systems::global::GlobalProperties;
 use crate::systems::scripting::events::queue::EventQueueProducer;
-use crate::systems::scripting::invocations::EventInvocation;
+use crate::systems::scripting::invocations::{EventInvocation, ExtraData};
 use crate::systems::scripting::loader::{ScriptLoader, ScriptObject, ScriptObjectId};
 use crate::systems::scripting::objects::ScriptObjects;
 use crate::systems::scripting::registration::RegistrationSet;
@@ -52,6 +52,9 @@ use crate::systems::scripting::runner::{Runner, RunnerHandle};
 use crate::systems::scripting::state::{BorrowedState, CoreObjects, SharedBorrowCell, State};
 
 pub use runner::Invocation;
+
+// The openfo4_internal script functions.
+static BUILTIN: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/openfo4_internal.pex"));
 
 const COMPILER_OPTIONS: Options = Options {
     skip_native: true,
@@ -78,6 +81,11 @@ impl ExecutorBuilder {
             validation: config.validation,
             debug: config.debug,
         });
+
+        // This module is compiled with the binary, so we can
+        // be sure it is valid.
+        let module = Module::decode(BUILTIN).unwrap();
+        engine.register(&module).await;
 
         for path in file_loader.files() {
             if path.components().next().is_some_and(|v| v == "scripts")
@@ -335,6 +343,7 @@ fn core_actor_values(
         deletion: HashSet::new(),
         entity_loader,
         entities,
+        extra_data: ExtraData::default(),
     }
 }
 

@@ -19,6 +19,7 @@ use crate::state::level::partial::PartialEntityFlags;
 use crate::systems::global::GlobalProperties;
 use crate::systems::scripting::classes::{Int, Object};
 use crate::systems::scripting::effects::{Effect, EffectId, Effects};
+use crate::systems::scripting::invocations::ExtraData;
 use crate::systems::scripting::loader::ScriptLoader;
 use crate::systems::scripting::objects::{ScriptObjects, ScriptRef, ScriptsRef};
 use crate::systems::scripting::registration::RegistrationSet;
@@ -40,6 +41,7 @@ pub struct State {
     pub deletion: HashSet<Entity>,
     pub entity_loader: Arc<EntityLoader>,
     pub entities: Arc<ScriptEntities>,
+    pub extra_data: ExtraData,
 }
 
 impl State {

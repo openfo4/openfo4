@@ -2,6 +2,7 @@ use std::borrow::Cow;
 
 use openfo4_script::runtime::object::ObjectHandle;
 
+use crate::systems::ai::package::PackageVariableSet;
 use crate::systems::scripting::loader::ScriptObject;
 use crate::systems::scripting::state::TimerId;
 
@@ -12,6 +13,7 @@ pub struct EventInvocation {
     // Event handler function name.
     pub name: Cow<'static, str>,
     pub args: Vec<Value>,
+    pub extra: ExtraData,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -81,6 +83,7 @@ impl From<QuestInit> for EventInvocation {
             receiver: value.quest,
             name: Cow::Borrowed("OnQuestInit"),
             args: Vec::new(),
+            extra: ExtraData::default(),
         }
     }
 }
@@ -101,6 +104,7 @@ impl From<QuestSetStage> for EventInvocation {
                 Value::Int(value.stage.into()),
                 Value::Int(value.item.into()),
             ],
+            extra: ExtraData::default(),
         }
     }
 }
@@ -117,6 +121,7 @@ impl From<QuestFragmentSetStage> for EventInvocation {
             receiver: value.quest,
             name: Cow::Owned(value.func_name),
             args: Vec::new(),
+            extra: ExtraData::default(),
         }
     }
 }
@@ -133,6 +138,7 @@ impl From<Timer> for EventInvocation {
             receiver: value.object,
             name: Cow::Borrowed("OnTimer"),
             args: vec![Value::Int(value.timer.0)],
+            extra: ExtraData::default(),
         }
     }
 }
@@ -149,6 +155,7 @@ impl From<TimerGameTime> for EventInvocation {
             receiver: value.object,
             name: Cow::Borrowed("OnTimerGameTime"),
             args: vec![Value::Int(value.timer.0)],
+            extra: ExtraData::default(),
         }
     }
 }
@@ -164,6 +171,7 @@ impl From<Init> for EventInvocation {
             receiver: value.object,
             name: Cow::Borrowed("OnInit"),
             args: Vec::new(),
+            extra: ExtraData::default(),
         }
     }
 }
@@ -188,6 +196,7 @@ impl From<AliasInit> for EventInvocation {
             receiver: value.object,
             name: Cow::Borrowed("OnAliasInit"),
             args: Vec::new(),
+            extra: ExtraData::default(),
         }
     }
 }
@@ -203,6 +212,7 @@ impl From<AliasShutdown> for EventInvocation {
             receiver: value.object,
             name: Cow::Borrowed("OnAliasShutdown"),
             args: Vec::new(),
+            extra: ExtraData::default(),
         }
     }
 }
@@ -218,6 +228,13 @@ impl From<QuestShutdown> for EventInvocation {
             receiver: value.object,
             name: Cow::Borrowed("OnQuestShutdown"),
             args: Vec::new(),
+            extra: ExtraData::default(),
         }
     }
+}
+
+/// Extra data passed to the invocation.
+#[derive(Clone, Debug, Default)]
+pub struct ExtraData {
+    pub package_data: Option<PackageVariableSet>,
 }

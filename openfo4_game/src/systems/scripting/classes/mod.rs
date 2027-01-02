@@ -1,5 +1,6 @@
 mod f4se;
 mod mcm;
+mod openfo4_internal;
 
 mod activator;
 mod active_magic_effect;
@@ -125,4 +126,6 @@ pub fn register_builtins(engine: &mut Engine) {
 
     f4se::register(engine);
     mcm::register(engine);
+
+    openfo4_internal::register(engine);
 }

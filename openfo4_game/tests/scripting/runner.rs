@@ -28,7 +28,7 @@ use openfo4_game::save::MemorySaveDriver;
 use openfo4_game::shared::SharedState;
 use openfo4_game::state::GameState;
 use openfo4_game::state::esp::{EspLoader, EspLoaderBuilder};
-use openfo4_game::systems::scripting::invocations::{EventInvocation, Value};
+use openfo4_game::systems::scripting::invocations::{EventInvocation, ExtraData, Value};
 use openfo4_game::systems::scripting::loader::{LoadResult, ScriptObject};
 use openfo4_script::runtime::object::ObjectHandle;
 use pscc::Compiler;
@@ -164,6 +164,7 @@ impl TestRunner {
             receiver: receiver.borrow().clone(),
             name: func.to_owned().into(),
             args: args.into(),
+            extra: ExtraData::default(),
         });
 
         let start = Instant::now();
@@ -311,6 +312,11 @@ impl ScriptCompiler {
 
         for entry in std::fs::read_dir(srcdir).unwrap() {
             let entry = entry.unwrap();
+
+            // Already registered by the game itself.
+            if entry.file_name() == "_openfo4_internal.psc" {
+                continue;
+            }
 
             if entry.file_type().unwrap().is_file() {
                 compiler.add_file_source(entry.path()).unwrap();

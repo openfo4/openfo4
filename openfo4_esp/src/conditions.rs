@@ -813,7 +813,7 @@ pub enum ConditionFunction {
     #[tag(611)]
     IsNullPackageData(FormId),
     #[tag(612)]
-    GetNumericPackageData { package_data: u32 },
+    GetNumericPackageData { index: u32 },
     #[tag(613)]
     IsPlayerRadioOn,
     #[tag(614)]
