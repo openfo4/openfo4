@@ -79,8 +79,6 @@ where
         }
     }
 
-    eprintln!("The game has crashed");
-
     if !stdin().is_terminal() {
         dialog::dialog("The game has crashed!");
     }
@@ -99,8 +97,6 @@ fn fork_main(args: Vec<OsString>) -> Result<Status, io::Error> {
         .spawn()?;
 
     let status = child.wait()?;
-
-    eprintln!("process exited with status {}", status);
 
     match status.code() {
         Some(0) => Ok(Status::Sucess),

@@ -70,8 +70,20 @@ use crate::render::physics_debug::{
     draw_planned_ai_agent_paths, draw_trigger_boxes,
 };
 
+const fn print_version() -> &'static str {
+    concat!(
+        env!("OPENFO4_BUILD_VERSION"),
+        "\nBuild Date: ",
+        env!("OPENFO4_BUILD_DATE"),
+        "\nCompiler: ",
+        env!("OPENFO4_BUILD_RUSTC"),
+        "\nTarget: ",
+        env!("OPENFO4_BUILD_TARGET"),
+    )
+}
+
 #[derive(Clone, Debug, Parser)]
-#[command(version, about, long_about = None)]
+#[command(version = print_version(), about, long_about = None)]
 struct Args {
     /// Disable the crash handler shim.
     // Note: This flag is handled by the crash handler shim
