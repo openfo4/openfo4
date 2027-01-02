@@ -42,6 +42,9 @@ impl Asset for FileAudioSource {
 
         let bytes = Bytes::from(buf);
 
+        // Validate that the bytes are a valid source.
+        AudioSource::from_reader(Cursor::new(bytes.clone()))?;
+
         Ok(Self { bytes })
     }
 }
