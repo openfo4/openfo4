@@ -1,0 +1,12 @@
+{{#each licenses}}
+{{text}}
+
+
+Used by:
+{{#each used_by}}
+- {{crate.name}} {{#if crate.repository}} ({{crate.repository}}) {{/if}}
+{{/each}}
+
+===========================================================
+
+{{/each}}
