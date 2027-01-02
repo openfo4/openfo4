@@ -83,8 +83,8 @@ fn new_inner(sample_rate: SampleRate, channels: u16) -> Result<(Device, StreamCo
     let device = select_output_device(&host)?;
 
     for config in device.supported_output_configs()? {
-        if config.min_sample_rate() < sample_rate
-            && config.max_sample_rate() > sample_rate
+        if config.min_sample_rate() <= sample_rate
+            && config.max_sample_rate() >= sample_rate
             && config.channels() == channels
         {
             return Ok((
