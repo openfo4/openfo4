@@ -1,5 +1,7 @@
 use std::io::{self, Cursor, Read, Seek, SeekFrom, Write};
+use std::path::PathBuf;
 use std::process::{Command, Stdio};
+use std::sync::LazyLock;
 
 use openfo4_tracing::trace_span;
 use symphonia::core::common::FourCc;
@@ -142,6 +144,36 @@ enum ConvError {
 fn ffmpeg_xwm_to_wav(mut source: impl Read) -> Result<Vec<u8>, ConvError> {
     let _span = trace_span!("ffmpeg_xwm_to_wav").entered();
 
+    static FFMPEG_PATH: LazyLock<PathBuf> = LazyLock::new(|| {
+        let mut path = std::env::current_exe()
+            .unwrap()
+            .parent()
+            .unwrap()
+            .to_owned();
+
+        if cfg!(windows) {
+            path.push("ffmpeg.exe");
+        } else {
+            path.push("ffmpeg");
+        }
+
+        // Use our bundled ffmpeg binary.
+        if path.exists() {
+            tracing::debug!("using bundled ffmpeg");
+
+            path
+        } else {
+            tracing::debug!("using system ffmpeg");
+
+            // Use system ffmpeg, if it is installed.
+            if cfg!(windows) {
+                "ffmpeg.exe".into()
+            } else {
+                "ffmpeg".into()
+            }
+        }
+    });
+
     let mut input = Vec::new();
     source
         .read_to_end(&mut input)
@@ -149,7 +181,7 @@ fn ffmpeg_xwm_to_wav(mut source: impl Read) -> Result<Vec<u8>, ConvError> {
 
     let mut output = Vec::with_capacity(input.len());
 
-    let mut proc = Command::new("ffmpeg")
+    let mut proc = Command::new(&*FFMPEG_PATH)
         .arg("-i")
         .arg("pipe:")
         .arg("-f")
