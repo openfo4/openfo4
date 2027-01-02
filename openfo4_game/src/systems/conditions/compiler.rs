@@ -482,6 +482,15 @@ fn lower_condition(translator: &mut Translator, condition: &Condition) -> Value 
             let value = translator.cmp_eq(is, package);
             (value, Type::Bool)
         }
+        ConditionFunction::GetNumericPackageData { index } => {
+            let value = translator.call_static_func(
+                "_openfo4_internal",
+                "__GetNumericPackageData",
+                &[Value::Int(index.cast_signed())],
+                Type::Float,
+            );
+            (value, Type::Float)
+        }
         // Weather
         ConditionFunction::IsPleasant
         | ConditionFunction::IsCloudy

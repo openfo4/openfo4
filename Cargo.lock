@@ -1486,12 +1486,12 @@ checksum = "2304e00983f87ffb38b55b444b5e3b60a884b5d30c0fca7d82fe33449bbe55ea"
 
 [[package]]
 name = "hecs"
-version = "0.11.0"
+version = "0.11.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f3a2d85ff28b1e1a1c183b6ca9ec1a6b97e7937fb989988a74d9db39760a07b8"
+checksum = "48e3c283d70aecdae2f79a215b362512c0f3ae0d03b61b9eb44f833e553c4a61"
 dependencies = [
  "foldhash 0.2.0",
- "hashbrown 0.16.1",
+ "hashbrown 0.17.0",
  "spin",
 ]
 
@@ -2162,7 +2162,6 @@ dependencies = [
  "openfo4_core",
  "openfo4_hkx",
  "openfo4_tracing",
- "petgraph",
  "rand",
  "slab",
  "thiserror 2.0.21",
@@ -2216,6 +2215,7 @@ dependencies = [
 name = "openfo4_client"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "clap",
  "futures-lite",
  "glam 0.33.3",
@@ -2392,7 +2392,6 @@ dependencies = [
  "futures-lite",
  "glam 0.33.3",
  "hashbrown 0.16.1",
- "hecs",
  "indexmap",
  "nohash-hasher",
  "openfo4_ai",
@@ -2636,11 +2635,12 @@ version = "0.1.0"
 dependencies = [
  "atomic-waker",
  "crossbeam-queue",
+ "event-listener",
  "futures-core",
  "futures-lite",
  "futures-util",
  "loom",
- "parking_lot 0.13.0",
+ "openfo4_common",
 ]
 
 [[package]]
@@ -2817,7 +2817,7 @@ dependencies = [
 [[package]]
 name = "pex"
 version = "0.1.0"
-source = "git+https://github.com/openfo4/psc-tools?rev=ec8ebcb59b9f861242a022c370554f5a804a6847#ec8ebcb59b9f861242a022c370554f5a804a6847"
+source = "git+https://github.com/openfo4/psc-tools?rev=a9f4f411fbc4df64c0f6755ed20df6636e6bf04d#a9f4f411fbc4df64c0f6755ed20df6636e6bf04d"
 dependencies = [
  "bstr",
  "bytes",
@@ -2958,7 +2958,7 @@ dependencies = [
 [[package]]
 name = "pscc"
 version = "0.1.0"
-source = "git+https://github.com/openfo4/psc-tools?rev=ec8ebcb59b9f861242a022c370554f5a804a6847#ec8ebcb59b9f861242a022c370554f5a804a6847"
+source = "git+https://github.com/openfo4/psc-tools?rev=a9f4f411fbc4df64c0f6755ed20df6636e6bf04d#a9f4f411fbc4df64c0f6755ed20df6636e6bf04d"
 dependencies = [
  "clap",
  "codespan-reporting 0.13.1",
@@ -3460,9 +3460,9 @@ dependencies = [
 
 [[package]]
 name = "spin"
-version = "0.10.0"
+version = "0.12.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d5fe4ccb98d9c292d56fec89a5e07da7fc4cf0dc11e156b41793132775d3e591"
+checksum = "0134f9043ed38b087ac4f7d4af44c79e2c9e5094421fe3164f435ce585953b10"
 
 [[package]]
 name = "spirv"

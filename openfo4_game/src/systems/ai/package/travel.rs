@@ -4,7 +4,7 @@ use openfo4_tracing::trace_span;
 
 use crate::state::level::loader::EntityRef;
 use crate::systems::ai::movement::MoveTo;
-use crate::systems::ai::package::{Location, Procedure, VariableId, VariableSet};
+use crate::systems::ai::package::{Location, PackageVariableSet, Procedure, VariableId};
 use crate::systems::ai::{Behavior, Context, Status};
 
 const TARGET_MAX_TRANSLATION_DIFF: f32 = 0.1;
@@ -22,7 +22,7 @@ impl Behavior for Travel {
     fn start(&mut self, ctx: &mut Context<'_>) {
         let _span = trace_span!("Travel::start").entered();
 
-        let vars = ctx.data::<VariableSet>();
+        let vars = ctx.data::<PackageVariableSet>();
 
         let Some(dst) = self.variables.destination else {
             return;

@@ -4,7 +4,7 @@ use openfo4_tracing::trace_span;
 
 use crate::state::level::loader::EntityRef;
 use crate::systems::ai::movement::LookAt;
-use crate::systems::ai::package::{Procedure, Value, VariableId, VariableSet};
+use crate::systems::ai::package::{PackageVariableSet, Procedure, Value, VariableId};
 use crate::systems::ai::shared::weapon::{EquipWeapon, SelectWeaponCriteria};
 use crate::systems::ai::{Behavior, Context, Status};
 
@@ -45,7 +45,7 @@ impl Behavior for UseWeapon {
     fn start(&mut self, ctx: &mut Context<'_>) {
         let _span = trace_span!("UseWeapon::start").entered();
 
-        let vars = ctx.data::<VariableSet>();
+        let vars = ctx.data::<PackageVariableSet>();
 
         let weapon = self.variables.weapon.map(|v| vars.get(v));
         let target = self.variables.target.map(|v| vars.get(v));

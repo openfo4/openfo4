@@ -55,9 +55,12 @@ rstar = "0.13.0"
 
 serde = { version = "1.0.228", features = ["derive"] }
 
+[build-dependencies]
+pscc = { git = "https://github.com/openfo4/psc-tools", rev = "a9f4f411fbc4df64c0f6755ed20df6636e6bf04d" }
+
 [dev-dependencies]
-pscc = { git = "https://github.com/openfo4/psc-tools", rev = "ec8ebcb59b9f861242a022c370554f5a804a6847" }
-pex = { git = "https://github.com/openfo4/psc-tools", rev = "ec8ebcb59b9f861242a022c370554f5a804a6847" }
+pscc = { git = "https://github.com/openfo4/psc-tools", rev = "a9f4f411fbc4df64c0f6755ed20df6636e6bf04d" }
+pex = { git = "https://github.com/openfo4/psc-tools", rev = "a9f4f411fbc4df64c0f6755ed20df6636e6bf04d" }
 
 [lints]
 workspace = true

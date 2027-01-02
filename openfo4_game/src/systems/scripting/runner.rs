@@ -17,7 +17,7 @@ use tracing::instrument;
 
 use crate::systems::scripting::ScriptEntities;
 use crate::systems::scripting::events::queue::{EventQueue, EventQueueProducer};
-use crate::systems::scripting::invocations::{EventInvocation, Value};
+use crate::systems::scripting::invocations::{EventInvocation, ExtraData, Value};
 use crate::systems::scripting::loader::{ScriptLoader, ScriptObjectId};
 use crate::systems::scripting::objects::ScriptObjects;
 use crate::systems::scripting::registration::{EventSender, RegistrationSet};
@@ -210,6 +210,7 @@ impl Runner {
                     class: script.name().to_owned(),
                     func: event.name.to_string(),
                     args: event.args.clone(),
+                    extra: event.extra.clone(),
                 });
                 num_running += 1;
             }
@@ -255,6 +256,7 @@ impl Runner {
                                 invocation_id: None,
                                 func: event.kind.func_name().to_owned(),
                                 args: dispatch.args.to_vec(),
+                                extra: ExtraData::default(),
                             });
                         } else {
                             let mut args = dispatch.args.to_vec();
@@ -266,6 +268,7 @@ impl Runner {
                                 invocation_id: None,
                                 func: event.kind.remote_func_name().to_owned(),
                                 args,
+                                extra: ExtraData::default(),
                             });
                         }
                     },
@@ -312,7 +315,8 @@ impl Runner {
             );
 
             let engine = Arc::clone(&self.loader.engine);
-            let state = self.state.clone();
+            let mut state = self.state.clone();
+            state.extra_data = task.extra;
 
             let future = Box::pin(async move {
                 let mut ctx = Context::new(&engine, &mut stack, state);
@@ -358,6 +362,7 @@ struct ScheduledTask {
     class: String,
     func: String,
     args: Vec<Value>,
+    extra: ExtraData,
 }
 
 type Task = Pin<

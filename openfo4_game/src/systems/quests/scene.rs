@@ -10,7 +10,7 @@ use openfo4_esp::{RecordChildren, RecordData};
 
 use crate::components::Player;
 use crate::state::esp::{self, EspLoader};
-use crate::systems::conditions::{CompiledCondition, ConditionCompiler};
+use crate::systems::conditions::{CompiledCondition, ConditionCompiler, EvalProps};
 use crate::systems::global::{AliasKey, GlobalProperties};
 use crate::systems::quests::action::{ActionId, Actions};
 use crate::systems::quests::dialogue::{
@@ -465,7 +465,7 @@ impl PlayingDialogue {
     ) -> Option<Self> {
         let opt = topic.options.iter().find(|opt| {
             opt.condition
-                .eval_entity(executor, world, events, actor, None)
+                .eval_entity(executor, world, events, actor, None, EvalProps::default())
         })?;
 
         let alias = AliasKey { quest, alias };

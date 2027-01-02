@@ -16,8 +16,9 @@ use openfo4_pex::{Class, Module, Property, State, Value, Variable, VariableDefin
 use tracing::instrument;
 
 use crate::state::esp::EspLoader;
+use crate::systems::ai::package::PackageVariableSet;
 use crate::systems::conditions::compiler::build_func;
-use crate::systems::scripting::invocations::EventInvocation;
+use crate::systems::scripting::invocations::{EventInvocation, ExtraData};
 use crate::systems::scripting::loader::{ScriptLoader, ScriptObject, ScriptObjectId};
 use crate::systems::scripting::{Executor, invocations};
 
@@ -168,6 +169,7 @@ impl CompiledCondition {
         events: &mut EventBus,
         subject: ScriptObjectId,
         target: Option<ScriptObjectId>,
+        props: EvalProps,
     ) -> bool {
         let receiver = match &self.inner {
             Inner::Empty => return true,
@@ -201,6 +203,9 @@ impl CompiledCondition {
             receiver: receiver.clone(),
             args: vec![subject_obj, target_obj],
             name: Cow::Borrowed("eval"),
+            extra: ExtraData {
+                package_data: props.package_data,
+            },
         });
 
         let waker = Waker::noop();
@@ -229,11 +234,12 @@ impl CompiledCondition {
         events: &mut EventBus,
         subject: Entity,
         target: Option<Entity>,
+        props: EvalProps,
     ) -> bool {
         let subject = futures_lite::future::block_on(executor.get_or_load(world, subject));
         let target = target
             .map(|target| futures_lite::future::block_on(executor.get_or_load(world, target)));
-        self.eval(executor, world, events, subject, target)
+        self.eval(executor, world, events, subject, target, props)
     }
 
     /// Returns whether this condition is empty, i.e. has no predcates and always evaluates to
@@ -241,4 +247,9 @@ impl CompiledCondition {
     pub fn is_empty(&self) -> bool {
         matches!(self.inner, Inner::Empty)
     }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct EvalProps {
+    pub package_data: Option<PackageVariableSet>,
 }
